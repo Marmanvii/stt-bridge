@@ -72,15 +72,26 @@ pub fn normalize_model(input: &str) -> String {
     value.trim_end_matches('/').to_string()
 }
 
-pub fn data_dir() -> PathBuf {
+fn platform_dir(name: &str) -> PathBuf {
     if cfg!(target_os = "macos") {
         let home = std::env::var("HOME").unwrap_or_default();
-        PathBuf::from(format!("{home}/Library/Application Support/CohereSTT"))
+        PathBuf::from(format!("{home}/Library/Application Support/{name}"))
     } else {
-        let base = std::env::var("XDG_DATA_HOME")
-            .unwrap_or_else(|_| format!("{}/.local/share", std::env::var("HOME").unwrap_or_default()));
-        PathBuf::from(format!("{base}/cohere-stt"))
+        let base = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
+            format!("{}/.local/share", std::env::var("HOME").unwrap_or_default())
+        });
+        PathBuf::from(format!("{base}/{name}"))
     }
+}
+
+pub fn data_dir() -> PathBuf {
+    let dir = platform_dir("STTBridge");
+    let legacy = platform_dir("CohereSTT");
+    if !dir.exists() && legacy.exists() {
+        // Keep the existing venv and model downloads when the app was renamed.
+        let _ = std::fs::rename(&legacy, &dir);
+    }
+    dir
 }
 
 impl Config {

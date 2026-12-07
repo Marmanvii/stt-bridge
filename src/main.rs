@@ -9,19 +9,19 @@ use eframe::egui;
 fn main() -> anyhow::Result<()> {
     // First run: nobody knows the tray icon exists yet, so open the window.
     let first_run = !config::Config::config_path().exists();
-    let visible = first_run || std::env::var("COHERE_STT_TRAY_VISIBLE").is_ok();
+    let visible = first_run || std::env::var("STT_BRIDGE_TRAY_VISIBLE").is_ok();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 620.0])
             .with_min_inner_size([480.0, 420.0])
-            .with_title("Cohere STT")
+            .with_title("STT Bridge")
             .with_visible(visible),
         ..Default::default()
     };
 
     eframe::run_native(
-        "Cohere STT",
+        "STT Bridge",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )

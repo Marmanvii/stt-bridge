@@ -1,8 +1,8 @@
 [package]
-name = "cohere-stt-tray"
+name = "stt-bridge"
 version = "0.1.0"
 edition = "2021"
-description = "Menu-bar app that runs Cohere Transcribe 2 locally for Anarlog (OpenAI/Deepgram-compatible endpoint)"
+description = "Menu-bar app that serves any local MLX speech model over Deepgram- or OpenAI-compatible endpoints"
 license = "MIT"
 
 [dependencies]

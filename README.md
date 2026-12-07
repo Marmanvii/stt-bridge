@@ -1,4 +1,4 @@
-# Cohere STT
+# STT Bridge
 
 A 4.4 MB menu-bar app that runs a local speech-to-text model and exposes it as an
 OpenAI/Deepgram-compatible HTTP endpoint. Built for [Anarlog](https://anarlog.so)
@@ -19,15 +19,15 @@ OpenAI/Deepgram-compatible HTTP endpoint. Built for [Anarlog](https://anarlog.so
 ## Install
 
 ```bash
-git clone https://github.com/Marmanvii/cohere-stt-tray
-cd cohere-stt-tray
+git clone https://github.com/Marmanvii/stt-bridge
+cd stt-bridge
 ./scripts/make-app.sh          # release build + macOS .app bundle
-open "dist/Cohere STT.app"
+open "dist/STT Bridge.app"
 ```
 
 Requires Rust 1.80+, [`uv`](https://docs.astral.sh/uv/) (or `python3`), and Apple
 silicon. On first launch the app creates a venv in
-`~/Library/Application Support/CohereSTT/`, installs `mlx-audio`, and downloads
+`~/Library/Application Support/STTBridge/`, installs `mlx-audio`, and downloads
 the selected checkpoint — a few minutes once, then instant.
 
 Run it without the bundle (`cargo run --release`) and it will still work; macOS
@@ -66,8 +66,8 @@ Closing the settings window hides it; the app keeps serving.
 
 ## Configuration
 
-Stored in `~/Library/Application Support/CohereSTT/config.json` (Linux:
-`~/.config/cohere-stt/`).
+Stored in `~/Library/Application Support/STTBridge/config.json` (Linux:
+`~/.config/stt-bridge/`).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ cargo build --release      # needs libxkbcommon, libwayland, libx11 dev packages
 
 ## Troubleshooting
 
-- **"address already in use"** in `~/Library/Application Support/CohereSTT/bridge.log`
+- **"address already in use"** in `~/Library/Application Support/STTBridge/bridge.log`
   — something else owns the port (often a previous hand-rolled bridge). Stop it
   with `lsof -ti tcp:8477 | xargs kill -9`, or change the port.
 - **Error: setup failed** — run the app from a terminal once

@@ -65,11 +65,11 @@ impl App {
             copied_until: None,
             show_logs: false,
             quit: false,
-            snapshot: std::env::var_os("COHERE_STT_TRAY_SNAPSHOT").map(std::path::PathBuf::from),
+            snapshot: std::env::var_os("STT_BRIDGE_TRAY_SNAPSHOT").map(std::path::PathBuf::from),
             snapshot_frames: 0,
             snapshot_taken: false,
             snapshot_image: Default::default(),
-            start_hidden: std::env::var("COHERE_STT_TRAY_VISIBLE").is_err(),
+            start_hidden: std::env::var("STT_BRIDGE_TRAY_VISIBLE").is_err(),
             form_error: None,
         }
     }
@@ -121,7 +121,7 @@ impl App {
         }
     }
 
-    /// Debug helper: `COHERE_STT_TRAY_SNAPSHOT=/tmp/shot.png` renders the window
+    /// Debug helper: `STT_BRIDGE_TRAY_SNAPSHOT=/tmp/shot.png` renders the window
     /// once, writes it to disk and quits. Used for headless visual checks.
     fn snapshot_tick(&mut self, ctx: &egui::Context) {
         let Some(path) = self.snapshot.clone() else { return };
@@ -215,7 +215,7 @@ impl eframe::App for App {
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.heading("Cohere STT");
+                ui.heading("STT Bridge");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Quit").clicked() {
                         self.quit = true;

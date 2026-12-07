@@ -45,7 +45,7 @@ impl Tray {
             let open = MenuItem::with_id("open", "Open settings", true, None);
             let copy = MenuItem::with_id("copy", "Copy endpoint", true, None);
             let restart = MenuItem::with_id("restart", "Restart bridge", true, None);
-            let quit = MenuItem::with_id("quit", "Quit Cohere STT", true, None);
+            let quit = MenuItem::with_id("quit", "Quit STT Bridge", true, None);
             menu.append_items(&[
                 &status_item,
                 &model_item,
@@ -82,7 +82,7 @@ impl Tray {
 
             let icon = tray_icon::TrayIconBuilder::new()
                 .with_icon_templated(icon)
-                .with_tooltip("Cohere STT")
+                .with_tooltip("STT Bridge")
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(false)
                 .build()?;
@@ -99,7 +99,7 @@ impl Tray {
             }));
             let icon = tray_icon::TrayIconBuilder::new()
                 .with_icon(icon)
-                .with_tooltip("Cohere STT")
+                .with_tooltip("STT Bridge")
                 .build()?;
             Ok(Self { _icon: icon })
         }
@@ -112,14 +112,14 @@ impl Tray {
             self.model_item.set_text(model);
             let _ = self
                 .icon
-                .set_tooltip(Some(format!("Cohere STT — {status}")));
+                .set_tooltip(Some(format!("STT Bridge — {status}")));
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (status, model);
             let _ = self
                 ._icon
-                .set_tooltip(Some(format!("Cohere STT — {status}")));
+                .set_tooltip(Some(format!("STT Bridge — {status}")));
         }
     }
 }

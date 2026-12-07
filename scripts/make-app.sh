@@ -13,10 +13,10 @@ command -v cargo >/dev/null 2>&1 || { echo "cargo not found — install Rust: ht
 
 cargo build --release
 
-APP="dist/Cohere STT.app"
+APP="dist/STT Bridge.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/cohere-stt-tray "$APP/Contents/MacOS/cohere-stt-tray"
+cp target/release/stt-bridge "$APP/Contents/MacOS/stt-bridge"
 cp assets/tray.png "$APP/Contents/Resources/tray.png"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -24,10 +24,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Cohere STT</string>
-  <key>CFBundleDisplayName</key><string>Cohere STT</string>
-  <key>CFBundleIdentifier</key><string>dev.marmanvii.cohere-stt</string>
-  <key>CFBundleExecutable</key><string>cohere-stt-tray</string>
+  <key>CFBundleName</key><string>STT Bridge</string>
+  <key>CFBundleDisplayName</key><string>STT Bridge</string>
+  <key>CFBundleIdentifier</key><string>dev.marmanvii.stt-bridge</string>
+  <key>CFBundleExecutable</key><string>stt-bridge</string>
   <key>CFBundleIconFile</key><string>tray.png</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -41,4 +41,4 @@ PLIST
 
 echo "built $APP"
 echo "run with: open '$APP'   (or drag it to /Applications)"
-echo "binary size: $(du -h target/release/cohere-stt-tray | cut -f1)"
+echo "binary size: $(du -h target/release/stt-bridge | cut -f1)"

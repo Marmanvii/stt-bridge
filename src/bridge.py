@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Local STT bridge: OpenAI + Deepgram compatible HTTP endpoints for MLX ASR models.
 
-Managed by the cohere-stt-tray Rust app; can also run standalone:
+Managed by the stt-bridge Rust app; can also run standalone:
 
-    COHERE_STT_MODEL=CohereLabs/cohere-transcribe-2.0 COHERE_STT_PORT=8477 \
+    STT_BRIDGE_MODEL=CohereLabs/cohere-transcribe-2.0 STT_BRIDGE_PORT=8477 \
         .venv/bin/python bridge.py
 
 Configuration comes from the environment only, so the Rust supervisor is the
 single source of truth. Weights are loaded on the first request and released
-again after COHERE_STT_IDLE_SECS without activity.
+again after STT_BRIDGE_IDLE_SECS without activity.
 """
 
 from __future__ import annotations
@@ -38,14 +38,14 @@ import uvicorn
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-MODEL = os.environ.get("COHERE_STT_MODEL", "CohereLabs/cohere-transcribe-2.0")
-HOST = os.environ.get("COHERE_STT_HOST", "127.0.0.1")
-PORT = int(os.environ.get("COHERE_STT_PORT", "8477"))
-IDLE_SECS = float(os.environ.get("COHERE_STT_IDLE_SECS", "300"))
-PREWARM = os.environ.get("COHERE_STT_PREWARM", "0") not in ("0", "false", "no", "")
-MODE_DEFAULT = os.environ.get("COHERE_STT_TRANSCRIPT_MODE", "clean").lower()
-FORCE_LANGUAGE = os.environ.get("COHERE_STT_FORCE_LANGUAGE", "").strip()
-DB_PATH = os.environ.get("COHERE_STT_DB", "").strip()
+MODEL = os.environ.get("STT_BRIDGE_MODEL", "CohereLabs/cohere-transcribe-2.0")
+HOST = os.environ.get("STT_BRIDGE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("STT_BRIDGE_PORT", "8477"))
+IDLE_SECS = float(os.environ.get("STT_BRIDGE_IDLE_SECS", "300"))
+PREWARM = os.environ.get("STT_BRIDGE_PREWARM", "0") not in ("0", "false", "no", "")
+MODE_DEFAULT = os.environ.get("STT_BRIDGE_TRANSCRIPT_MODE", "clean").lower()
+FORCE_LANGUAGE = os.environ.get("STT_BRIDGE_FORCE_LANGUAGE", "").strip()
+DB_PATH = os.environ.get("STT_BRIDGE_DB", "").strip()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -67,7 +67,7 @@ ALIASES = {
 
 MAX_BODY = 512 * 1024 * 1024
 PREWARM_RETRY_SECS = 60
-TMP_PREFIX = "cohere-stt-"
+TMP_PREFIX = "stt-bridge-"
 
 _model = None
 _last_activity = 0.0
@@ -288,7 +288,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="cohere-stt bridge", lifespan=lifespan)
+app = FastAPI(title="stt-bridge bridge", lifespan=lifespan)
 
 
 @app.middleware("http")
