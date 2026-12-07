@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Local STT bridge: OpenAI + Deepgram compatible HTTP endpoints for MLX ASR models.
+
+Managed by the cohere-stt-tray Rust app; can also run standalone:
+
+    COHERE_STT_MODEL=CohereLabs/cohere-transcribe-2.0 COHERE_STT_PORT=8477 \
+        .venv/bin/python bridge.py
+
+Configuration comes from the environment only, so the Rust supervisor is the
+single source of truth. Weights are loaded on the first request and released
+again after COHERE_STT_IDLE_SECS without activity.
+"""
+
+from __future__ import annotations
+
+import gc
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import uvicorn
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+MODEL = os.environ.get("COHERE_STT_MODEL", "CohereLabs/cohere-transcribe-2.0")
+HOST = os.environ.get("COHERE_STT_HOST", "127.0.0.1")
+PORT = int(os.environ.get("COHERE_STT_PORT", "8477"))
+IDLE_SECS = float(os.environ.get("COHERE_STT_IDLE_SECS", "300"))
+PREWARM = os.environ.get("COHERE_STT_PREWARM", "0") not in ("0", "false", "no", "")
+MODE_DEFAULT = os.environ.get("COHERE_STT_TRANSCRIPT_MODE", "clean").lower()
+FORCE_LANGUAGE = os.environ.get("COHERE_STT_FORCE_LANGUAGE", "").strip()
+DB_PATH = os.environ.get("COHERE_STT_DB", "").strip()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    stream=os.sys.stdout,
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("bridge")
+
+SUPPORTED = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+ALIASES = {
+    "english": "en", "spanish": "es", "castilian": "es", "german": "de", "french": "fr",
+    "italian": "it", "portuguese": "pt", "dutch": "nl", "polish": "pl", "greek": "el",
+    "arabic": "ar", "japanese": "ja", "korean": "ko", "vietnamese": "vi", "chinese": "zh",
+    "mandarin": "zh", "eng": "en", "spa": "es", "deu": "de", "fra": "fr", "fre": "fr",
+    "ita": "it", "por": "pt", "nld": "nl", "dut": "nl", "pol": "pl", "ell": "el",
+    "gre": "el", "ara": "ar", "jpn": "ja", "kor": "ko", "vie": "vi", "zho": "zh", "chi": "zh",
+}
+
+_model = None
+_last_activity = 0.0
+_inflight = 0
+_lock = threading.Lock()
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+
+
+def norm_language(value) -> str:
+    if FORCE_LANGUAGE:
+        value = FORCE_LANGUAGE
+    if not value:
+        return "auto"
+    raw = str(value).strip().lower()
+    if raw in ("", "auto", "unknown", "none", "multi"):
+        return "auto"
+    for part in (raw, raw.replace("_", "-").split("-")[0]):
+        if part in SUPPORTED:
+            return part
+        if part in ALIASES:
+            return ALIASES[part]
+    return "auto"
+
+
+def load_model():
+    global _model, _last_activity
+    if _model is not None:
+        return _model
+    started = time.perf_counter()
+    log.info("loading %s", MODEL)
+    from mlx_audio.stt import load
+
+    _model = load(MODEL)
+    _last_activity = time.time()
+    log.info("loaded %s in %.1fs", MODEL, time.perf_counter() - started)
+    return _model
+
+
+def free_model(reason: str) -> None:
+    global _model
+    _model = None
+    gc.collect()
+    try:
+        import mlx.core as mx
+
+        mx.clear_cache()
+    except Exception:
+        pass
+    log.info("released weights (%s)", reason)
+
+
+def transcribe(path: str, language: str, mode: str):
+    model = load_model()
+    started = time.perf_counter()
+    result = model.generate(
+        path, language=language, transcript_mode=mode, word_timestamps=True
+    )
+    log.info(
+        "transcribed %s in %.1fs (lang=%s mode=%s)",
+        Path(path).name, time.perf_counter() - started, language, mode,
+    )
+    return result
+
+
+def words_of(result) -> list[dict]:
+    out = []
+    for seg in getattr(result, "segments", None) or []:
+        for word in seg.get("words") or []:
+            text = str(word.get("word", "") or "")
+            out.append(
+                {
+                    "word": text,
+                    "punctuated_word": text,
+                    "start": float(word.get("start", 0.0) or 0.0),
+                    "end": float(word.get("end", 0.0) or 0.0),
+                    "confidence": 1.0,
+                }
+            )
+    return out
+
+
+def split_channels(path: str) -> list[str]:
+    """One mono 16 kHz file per channel; the original file when already mono."""
+    try:
+        import miniaudio
+
+        info = miniaudio.get_file_info(path)
+        channels = int(info.nchannels)
+        if channels <= 1:
+            return [path]
+        decoded = miniaudio.decode_file(
+            path,
+            output_format=miniaudio.SampleFormat.FLOAT32,
+            nchannels=channels,
+            sample_rate=16000,
+        )
+        frames = np.frombuffer(bytes(decoded.samples), dtype=np.float32).reshape(-1, channels)
+    except Exception as exc:
+        log.warning("channel split failed (%s); using one stream", exc)
+        return [path]
+
+    paths = []
+    for index in range(channels):
+        pcm = (np.clip(frames[:, index], -1.0, 1.0) * 32767).astype(np.int16)
+        handle = tempfile.NamedTemporaryFile(suffix=f".ch{index}.wav", delete=False)
+        handle.close()
+        with wave.open(handle.name, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(pcm.tobytes())
+        paths.append(handle.name)
+    log.info("split %d channels", channels)
+    return paths
+
+
+def recording_active() -> bool:
+    if not PREWARM or not DB_PATH:
+        return False
+    db = Path(os.path.expanduser(DB_PATH))
+    if not db.exists():
+        return False
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
+        try:
+            row = con.execute(
+                "SELECT 1 FROM sessions WHERE deleted_at IS NULL AND kind='meeting'"
+                " AND started_at <> '' AND ended_at = '' AND started_at > ? LIMIT 1",
+                (cutoff,),
+            ).fetchone()
+        finally:
+            con.close()
+        return row is not None
+    except Exception as exc:
+        log.debug("recording probe failed: %s", exc)
+        return False
+
+
+def parent_guard() -> None:
+    """Exit if the supervising app disappears (covers SIGKILL of the parent)."""
+    original = os.getppid()
+    while True:
+        time.sleep(3)
+        if os.getppid() != original:
+            log.warning("parent process exited — shutting down")
+            os._exit(0)
+
+
+def monitor() -> None:
+    global _last_activity
+    while True:
+        time.sleep(5)
+        try:
+            if recording_active():
+                with _lock:
+                    _last_activity = time.time()
+                if _model is None:
+                    _executor.submit(load_model)
+            with _lock:
+                idle = time.time() - _last_activity
+                busy = _inflight > 0
+            if _model is not None and not busy and idle > IDLE_SECS:
+                _executor.submit(free_model, f"idle {idle:.0f}s")
+        except Exception:
+            log.exception("monitor tick failed")
+
+
+app = FastAPI(title="cohere-stt bridge")
+
+
+@app.middleware("http")
+async def _log_requests(request: Request, call_next):
+    response = await call_next(request)
+    log.info("REQ %s %s -> %s", request.method, request.url.path, response.status_code)
+    return response
+
+
+@app.get("/")
+@app.get("/v1")
+@app.get("/v1/")
+def root():
+    with _lock:
+        return {"status": "ok", "model": MODEL, "loaded": _model is not None}
+
+
+@app.get("/health")
+def health():
+    with _lock:
+        return {
+            "status": "ok",
+            "model": MODEL,
+            "loaded": _model is not None,
+            "idle_secs": round(time.time() - _last_activity, 1) if _last_activity else None,
+            "idle_unload_secs": IDLE_SECS,
+        }
+
+
+@app.get("/v1/models")
+@app.get("/models")
+def models():
+    return {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
+
+
+async def run(request: Request, paths: list[str], language: str, mode: str):
+    global _inflight, _last_activity
+    with _lock:
+        _inflight += 1
+        _last_activity = time.time()
+    try:
+        loop = request.app.state.loop
+        return [
+            await loop.run_in_executor(_executor, transcribe, path, language, mode)
+            for path in paths
+        ]
+    finally:
+        with _lock:
+            _inflight -= 1
+            _last_activity = time.time()
+        for path in paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+@app.post("/v1/listen")
+@app.post("/listen")
+async def deepgram_listen(request: Request):
+    params = {k.lower(): v for k, v in request.query_params.items()}
+    raw = await request.body()
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    language = norm_language(params.get("language") or params.get("language_code"))
+    if params.get("detect_language", "").lower() in ("true", "1"):
+        language = norm_language("auto")
+    mode = MODE_DEFAULT
+    if params.get("filler_words", "").lower() in ("true", "1"):
+        mode = "verbatim"
+
+    suffix = ".wav"
+    for needle, ext in (
+        ("mpeg", ".mp3"), ("mp3", ".mp3"), ("mp4", ".m4a"), ("webm", ".webm"),
+        ("ogg", ".ogg"), ("flac", ".flac"), ("wav", ".wav"),
+    ):
+        if needle in content_type:
+            suffix = ext
+            break
+
+    if "application/json" in content_type:
+        try:
+            payload = json.loads(raw or b"{}")
+        except Exception:
+            payload = {}
+        url = (payload or {}).get("url")
+        if not url:
+            return JSONResponse(
+                {"err_code": "bad_request", "err_msg": 'expected audio body or {"url": ...}'},
+                status_code=400,
+            )
+        with urllib.request.urlopen(url, timeout=180) as response:  # noqa: S310
+            raw = response.read()
+        suffix = Path(urllib.parse.urlparse(url).path).suffix or suffix
+
+    log.info(
+        "listen lang=%s ctype=%s bytes=%d requested_model=%s",
+        language, content_type or "-", len(raw), params.get("model", "-"),
+    )
+
+    seed = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    seed.write(raw)
+    seed.close()
+
+    paths = split_channels(seed.name)
+    if paths != [seed.name]:
+        try:
+            os.unlink(seed.name)
+        except OSError:
+            pass
+
+    try:
+        results = await run(request, paths, language, mode)
+    except Exception as exc:
+        log.exception("listen failed")
+        return JSONResponse(
+            {"err_code": "transcription_failed", "err_msg": str(exc)}, status_code=500
+        )
+
+    channels = []
+    duration = 0.0
+    for result in results:
+        words = words_of(result)
+        duration = max(duration, max((w["end"] for w in words), default=0.0))
+        channels.append(
+            {
+                "alternatives": [
+                    {
+                        "transcript": getattr(result, "text", "") or "",
+                        "confidence": 1.0,
+                        "words": words,
+                    }
+                ],
+                "detected_language": language,
+                "language_confidence": 1.0,
+            }
+        )
+
+    return JSONResponse(
+        {
+            "metadata": {
+                "transaction_key": "deprecated",
+                "request_id": uuid.uuid4().hex,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "duration": duration,
+                "channels": len(channels),
+                "models": [MODEL],
+                "model_info": {"name": MODEL, "version": "2.0", "arch": "conformer"},
+            },
+            "results": {"channels": channels},
+        }
+    )
+
+
+@app.post("/v1/audio/transcriptions")
+@app.post("/audio/transcriptions")
+async def openai_transcriptions(request: Request):
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read"):
+        return JSONResponse({"error": {"message": "missing 'file' field"}}, status_code=400)
+
+    language = norm_language(form.get("language"))
+    response_format = str(form.get("response_format") or "").strip().lower()
+    mode = str(form.get("transcript_mode") or MODE_DEFAULT).strip().lower()
+    if mode not in ("clean", "verbatim"):
+        mode = MODE_DEFAULT
+
+    suffix = Path(getattr(upload, "filename", "") or "audio.wav").suffix or ".wav"
+    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    tmp.write(await upload.read())
+    tmp.close()
+
+    try:
+        results = await run(request, [tmp.name], language, mode)
+    except Exception as exc:
+        log.exception("transcription failed")
+        return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
+
+    result = results[0]
+    text = getattr(result, "text", "") or ""
+    if response_format == "text":
+        return PlainTextResponse(text)
+
+    segments = []
+    for index, seg in enumerate(getattr(result, "segments", None) or []):
+        segments.append(
+            {
+                "id": index,
+                "start": float(seg.get("start", 0.0) or 0.0),
+                "end": float(seg.get("end", 0.0) or 0.0),
+                "text": str(seg.get("text", "") or ""),
+                "words": [
+                    {"word": str(w.get("word", "")), "start": float(w.get("start", 0.0)),
+                     "end": float(w.get("end", 0.0))}
+                    for w in (seg.get("words") or [])
+                ],
+            }
+        )
+    if response_format in ("", "json") and not segments:
+        return JSONResponse({"text": text})
+    return JSONResponse(
+        {"task": "transcribe", "language": language, "text": text,
+         "segments": segments, "words": words_of(result)}
+    )
+
+
+@app.post("/{unknown:path}")
+async def fallback_post(unknown: str, request: Request):
+    path = "/" + unknown
+    if path.rstrip("/").lower().endswith("listen"):
+        return await deepgram_listen(request)
+    if path.rstrip("/").lower().endswith(("audio/transcriptions", "transcriptions")):
+        return await openai_transcriptions(request)
+    log.warning("unhandled POST %s", path)
+    return JSONResponse({"error": {"message": f"no handler for {path}"}}, status_code=404)
+
+
+@app.get("/{unknown:path}")
+async def fallback_get(unknown: str):
+    return JSONResponse({"error": {"message": f"no handler for /{unknown}"}}, status_code=404)
+
+
+@app.websocket("/{unknown:path}")
+async def fallback_ws(websocket: WebSocket, unknown: str):
+    await websocket.accept()
+    log.warning("websocket attempt on /%s (batch only)", unknown)
+    try:
+        await websocket.send_json({"error": "this bridge only supports batch POST /v1/listen"})
+    finally:
+        await websocket.close(code=1000)
+
+
+@app.on_event("startup")
+async def startup():
+    import asyncio
+
+    app.state.loop = asyncio.get_running_loop()
+    log.info(
+        "bridge on http://%s:%s model=%s idle=%ss prewarm=%s",
+        HOST, PORT, MODEL, IDLE_SECS, PREWARM,
+    )
+    threading.Thread(target=monitor, name="idle-monitor", daemon=True).start()
+    threading.Thread(target=parent_guard, name="parent-guard", daemon=True).start()
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning", access_log=False)

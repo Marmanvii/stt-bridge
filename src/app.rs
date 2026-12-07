@@ -1,0 +1,404 @@
+use crate::config::{data_dir, normalize_model, Config, PRESETS};
+use eframe::egui;
+use crate::supervisor::{self, Cmd, Status, Supervisor};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Open,
+    Restart,
+    CopyEndpoint,
+    Quit,
+}
+
+pub struct App {
+    config: Config,
+    draft: Config,
+    dirty: bool,
+    sup: Supervisor,
+    status: Status,
+    tray: Option<crate::tray::Tray>,
+    actions: Receiver<Action>,
+    copied_until: Option<Instant>,
+    show_logs: bool,
+    quit: bool,
+    snapshot: Option<std::path::PathBuf>,
+    snapshot_frames: u32,
+    snapshot_taken: bool,
+    snapshot_image: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>,
+}
+
+impl App {
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let config = Config::load();
+        if !Config::config_path().exists() {
+            let _ = config.save();
+        }
+        let sup = Supervisor::new();
+        if config.start_on_launch {
+            sup.send(Cmd::Start(config.clone()));
+        }
+        if let Err(err) = supervisor::ensure_bridge_script() {
+            eprintln!("could not write bridge.py: {err:#}");
+        }
+
+        let (tx, actions) = std::sync::mpsc::channel();
+        let tray = match crate::tray::Tray::new(tx) {
+            Ok(tray) => Some(tray),
+            Err(err) => {
+                eprintln!("tray unavailable: {err:#}");
+                None
+            }
+        };
+
+        Self {
+            draft: config.clone(),
+            config,
+            dirty: false,
+            sup,
+            status: Status::default(),
+            tray,
+            actions,
+            copied_until: None,
+            show_logs: false,
+            quit: false,
+            snapshot: std::env::var_os("COHERE_STT_TRAY_SNAPSHOT").map(std::path::PathBuf::from),
+            snapshot_frames: 0,
+            snapshot_taken: false,
+            snapshot_image: Default::default(),
+        }
+    }
+
+    fn apply(&mut self) {
+        self.draft.model = normalize_model(&self.draft.model);
+        self.config = self.draft.clone();
+        if let Err(err) = self.config.save() {
+            eprintln!("could not save config: {err:#}");
+        }
+        self.sup.send(Cmd::Restart(self.config.clone()));
+        self.dirty = false;
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = self.draft.model != self.config.model
+            || self.draft.port != self.config.port
+            || self.draft.idle_secs != self.config.idle_secs
+            || self.draft.transcript_mode != self.config.transcript_mode
+            || self.draft.prewarm != self.config.prewarm
+            || self.draft.anarlog_db != self.config.anarlog_db
+            || self.draft.force_language != self.config.force_language
+            || self.draft.start_on_launch != self.config.start_on_launch;
+    }
+
+    fn handle_actions(&mut self, ctx: &egui::Context) {
+        while let Ok(action) = self.actions.try_recv() {
+            match action {
+                Action::Open => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                Action::Restart => self.sup.send(Cmd::Restart(self.config.clone())),
+                Action::CopyEndpoint => {
+                    copy_to_clipboard(&self.config.endpoint());
+                    self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                }
+                Action::Quit => self.quit = true,
+            }
+        }
+    }
+
+    /// Debug helper: `COHERE_STT_TRAY_SNAPSHOT=/tmp/shot.png` renders the window
+    /// once, writes it to disk and quits. Used for headless visual checks.
+    fn snapshot_tick(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.snapshot.clone() else { return };
+        self.snapshot_frames += 1;
+        if !self.snapshot_taken {
+            if self.snapshot_frames > 45 {
+                let slot = self.snapshot_image.clone();
+                let callback = egui::ScreenshotCallback::new(move |image: std::sync::Arc<egui::ColorImage>| {
+                    if let Ok(mut guard) = slot.lock() {
+                        *guard = Some((*image).clone());
+                    }
+                });
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
+                self.snapshot_taken = true;
+            } else {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let image = self
+            .snapshot_image
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(image) = image {
+            if let Err(err) = write_png(&path, &image) {
+                eprintln!("snapshot failed: {err:#}");
+            }
+            self.quit = true;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
+    fn status_line(&self) -> (String, egui::Color32) {
+        if let Some(err) = &self.status.error {
+            return (format!("Error — {err}"), egui::Color32::from_rgb(220, 90, 80));
+        }
+        if !self.status.running {
+            return (self.status.phase.clone(), egui::Color32::GRAY);
+        }
+        let memory = if self.status.loaded {
+            "model in memory"
+        } else {
+            "weights released"
+        };
+        (
+            format!("Running — {memory}"),
+            egui::Color32::from_rgb(120, 190, 120),
+        )
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.quit {
+                return;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        self.handle_actions(ctx);
+        if self.quit {
+            self.sup.shutdown();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        self.status = self.sup.status();
+        let (line, _color) = self.status_line();
+        if let Some(tray) = &self.tray {
+            tray.update(&line, &self.config.model);
+        }
+        ctx.request_repaint_after(Duration::from_millis(1000));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.snapshot_tick(ui.ctx());
+        ui.painter().rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
+        let (line, color) = self.status_line();
+        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.heading("Cohere STT");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Quit").clicked() {
+                        self.quit = true;
+                    }
+                });
+            });
+            ui.label(egui::RichText::new(line).color(color).small());
+            ui.add_space(10.0);
+
+            ui.group(|ui| {
+                ui.label(egui::RichText::new("Endpoint for Anarlog").strong());
+                ui.horizontal(|ui| {
+                    ui.monospace(self.config.endpoint());
+                    let copied = self
+                        .copied_until
+                        .map(|t| t > Instant::now())
+                        .unwrap_or(false);
+                    let label = if copied { "Copied" } else { "Copy" };
+                    if ui.button(label).clicked() {
+                        copy_to_clipboard(&self.config.endpoint());
+                        self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "Anarlog: Settings > Transcription > provider with a custom base URL > paste the URL above.",
+                    )
+                    .small()
+                    .weak(),
+                );
+            });
+
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new("Model").strong());
+            egui::ComboBox::from_id_salt("preset")
+                .width(ui.available_width() - 8.0)
+                .selected_text(
+                    PRESETS
+                        .iter()
+                        .find(|(_, id)| *id == self.draft.model)
+                        .map(|(label, _)| *label)
+                        .unwrap_or("Custom"),
+                )
+                .show_ui(ui, |ui| {
+                    for (label, id) in PRESETS {
+                        ui.selectable_value(&mut self.draft.model, id.to_string(), *label);
+                    }
+                });
+            ui.add_space(4.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.draft.model)
+                    .hint_text("repo id, huggingface.co link, or local path")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                egui::RichText::new("Any mlx-audio compatible checkpoint works.")
+                    .small()
+                    .weak(),
+            );
+
+            ui.add_space(10.0);
+            ui.collapsing("Advanced", |ui| {
+                egui::Grid::new("advanced")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Port");
+                        ui.add(egui::DragValue::new(&mut self.draft.port).range(1024..=65535));
+                        ui.end_row();
+
+                        ui.label("Release weights after");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.draft.idle_secs)
+                                    .range(30..=7200)
+                                    .suffix(" s"),
+                            );
+                        });
+                        ui.end_row();
+
+                        ui.label("Transcript");
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.draft.transcript_mode,
+                                "clean".to_string(),
+                                "clean",
+                            );
+                            ui.selectable_value(
+                                &mut self.draft.transcript_mode,
+                                "verbatim".to_string(),
+                                "verbatim",
+                            );
+                        });
+                        ui.end_row();
+
+                        ui.label("Pre-warm while recording");
+                        ui.checkbox(&mut self.draft.prewarm, "");
+                        ui.end_row();
+
+                        ui.label("Anarlog database");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.anarlog_db)
+                                .hint_text("/path/to/hyprnote/app.db")
+                                .desired_width(260.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("Force language");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.force_language)
+                                .hint_text("auto")
+                                .desired_width(80.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("Start bridge on launch");
+                        ui.checkbox(&mut self.draft.start_on_launch, "");
+                        ui.end_row();
+                    });
+            });
+
+            self.mark_dirty();
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(self.dirty, egui::Button::new("Apply & restart"))
+                    .clicked()
+                {
+                    self.apply();
+                }
+                if self.status.running {
+                    if ui.button("Stop").clicked() {
+                        self.sup.send(Cmd::Stop);
+                    }
+                } else if ui.button("Start").clicked() {
+                    self.sup.send(Cmd::Start(self.config.clone()));
+                }
+                if ui.button("Logs").clicked() {
+                    self.show_logs = !self.show_logs;
+                }
+                if ui.button("Open log file").clicked() {
+                    open_path(&supervisor::log_path());
+                }
+                if ui.button("Support folder").clicked() {
+                    open_path(&data_dir());
+                }
+            });
+
+            if self.show_logs {
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(150.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in self.status.log.iter().rev().take(120).rev() {
+                            ui.monospace(egui::RichText::new(line).small());
+                        }
+                    });
+            }
+        });
+    }
+}
+
+fn write_png(path: &std::path::Path, image: &egui::ColorImage) -> anyhow::Result<()> {
+    let file = std::fs::File::create(path)?;
+    let [width, height] = image.resolution();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width as u32, height as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    let mut raw = Vec::with_capacity(image.pixels().len() * 4);
+    for pixel in image.pixels() {
+        raw.extend_from_slice(&pixel.to_array());
+    }
+    writer.write_image_data(&raw)?;
+    Ok(())
+}
+
+pub fn copy_to_clipboard(text: &str) {
+    #[cfg(target_os = "macos")]
+    let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
+    #[cfg(not(target_os = "macos"))]
+    let candidates: &[(&str, &[&str])] = &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"])];
+
+    for (program, args) in candidates {
+        if let Ok(mut child) = std::process::Command::new(program)
+            .args(*args)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
+            use std::io::Write;
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+            return;
+        }
+    }
+}
+
+pub fn open_path(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(target_os = "macos"))]
+    let program = "xdg-open";
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
