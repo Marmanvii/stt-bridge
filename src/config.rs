@@ -77,8 +77,8 @@ pub fn data_dir() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_default();
         PathBuf::from(format!("{home}/Library/Application Support/CohereSTT"))
     } else {
-        let base = std::env::var("XDG_CONFIG_HOME")
-            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        let base = std::env::var("XDG_DATA_HOME")
+            .unwrap_or_else(|_| format!("{}/.local/share", std::env::var("HOME").unwrap_or_default()));
         PathBuf::from(format!("{base}/cohere-stt"))
     }
 }

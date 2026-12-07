@@ -27,6 +27,8 @@ pub struct App {
     snapshot_frames: u32,
     snapshot_taken: bool,
     snapshot_image: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>,
+    start_hidden: bool,
+    form_error: Option<String>,
 }
 
 impl App {
@@ -67,11 +69,22 @@ impl App {
             snapshot_frames: 0,
             snapshot_taken: false,
             snapshot_image: Default::default(),
+            start_hidden: std::env::var("COHERE_STT_TRAY_VISIBLE").is_err(),
+            form_error: None,
         }
     }
 
     fn apply(&mut self) {
         self.draft.model = normalize_model(&self.draft.model);
+        if self.draft.model.is_empty() {
+            self.form_error = Some("Model is required".to_string());
+            return;
+        }
+        if !(1024..=65535).contains(&self.draft.port) {
+            self.form_error = Some("Port must be between 1024 and 65535".to_string());
+            return;
+        }
+        self.form_error = None;
         self.config = self.draft.clone();
         if let Err(err) = self.config.save() {
             eprintln!("could not save config: {err:#}");
@@ -165,7 +178,9 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) {
-            if self.quit {
+            // Without a tray icon a hidden window would strand the app.
+            if self.quit || self.tray.is_none() {
+                self.quit = true;
                 return;
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -188,6 +203,12 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.start_hidden {
+            self.start_hidden = false;
+            if self.snapshot.is_none() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+        }
         self.snapshot_tick(ui.ctx());
         ui.painter().rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
         let (line, color) = self.status_line();
@@ -317,6 +338,13 @@ impl eframe::App for App {
             });
 
             self.mark_dirty();
+            if let Some(error) = &self.form_error {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    egui::Color32::from_rgb(220, 90, 80),
+                    egui::RichText::new(error).small(),
+                );
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui

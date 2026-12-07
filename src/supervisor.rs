@@ -2,6 +2,7 @@ use crate::config::{data_dir, Config};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,6 +30,7 @@ pub struct Supervisor {
     tx: Sender<Cmd>,
     status: Arc<Mutex<Status>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    abort: Arc<AtomicBool>,
 }
 
 impl Supervisor {
@@ -38,11 +40,13 @@ impl Supervisor {
             phase: "Starting…".to_string(),
             ..Default::default()
         }));
+        let abort = Arc::new(AtomicBool::new(false));
         let worker = std::thread::spawn({
             let status = status.clone();
-            move || Worker::new(rx, status).run()
+            let abort = abort.clone();
+            move || Worker::new(rx, status, abort).run()
         });
-        Self { tx, status, worker: Some(worker) }
+        Self { tx, status, worker: Some(worker), abort }
     }
 
     pub fn status(&self) -> Status {
@@ -54,6 +58,7 @@ impl Supervisor {
     }
 
     pub fn shutdown(&mut self) {
+        self.abort.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Shutdown);
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
@@ -72,11 +77,46 @@ struct Worker {
     status: Arc<Mutex<Status>>,
     child: Option<Child>,
     config: Option<Config>,
+    abort: Arc<AtomicBool>,
 }
 
 impl Worker {
-    fn new(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>) -> Self {
-        Self { rx, status, child: None, config: None }
+    fn new(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, abort: Arc<AtomicBool>) -> Self {
+        Self { rx, status, child: None, config: None, abort }
+    }
+
+    /// Spawns a long-running setup command and keeps the worker responsive:
+    /// Stop/Shutdown and `abort` both kill it instead of blocking the UI.
+    fn run_setup(&mut self, command: &mut Command) -> anyhow::Result<()> {
+        let mut child = command.spawn()?;
+        loop {
+            if self.abort.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                anyhow::bail!("cancelled");
+            }
+            match self.rx.try_recv() {
+                Ok(Cmd::Shutdown) | Ok(Cmd::Stop) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    self.abort.store(true, Ordering::Relaxed);
+                    anyhow::bail!("cancelled");
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    anyhow::bail!("cancelled");
+                }
+            }
+            match child.try_wait()? {
+                Some(status) => {
+                    anyhow::ensure!(status.success(), "command failed: {status}");
+                    return Ok(());
+                }
+                None => std::thread::sleep(Duration::from_millis(150)),
+            }
+        }
     }
 
     fn mutate(&self, f: impl FnOnce(&mut Status)) {
@@ -130,6 +170,7 @@ impl Worker {
     }
 
     fn start(&mut self, config: Config) {
+        self.abort.store(false, Ordering::Relaxed);
         self.stop();
         self.config = Some(config.clone());
         self.mutate(|status| {
@@ -138,7 +179,7 @@ impl Worker {
             status.loaded = false;
         });
 
-        if let Err(err) = self.ensure_env(&config) {
+        if let Err(err) = self.ensure_env(&config.clone()) {
             self.set_error(&format!("setup failed: {err:#}"));
             return;
         }
@@ -263,7 +304,6 @@ impl Worker {
                 }
             }
             Err(_) => {
-                // Port not accepting yet; keep the phase but do not fail loudly.
                 self.mutate(|status| {
                     if status.running {
                         status.phase = "Starting bridge…".to_string();
@@ -273,7 +313,7 @@ impl Worker {
         }
     }
 
-    fn ensure_env(&self, config: &Config) -> anyhow::Result<()> {
+    fn ensure_env(&mut self, config: &Config) -> anyhow::Result<()> {
         let dir = data_dir();
         std::fs::create_dir_all(&dir)?;
         let bridge = dir.join("bridge.py");
@@ -289,53 +329,40 @@ impl Worker {
 
         if !python.exists() {
             self.set_phase("Creating virtualenv…");
-            let uv_ok = Command::new("uv")
-                .arg("venv")
-                .arg("--python")
-                .arg("3.11")
-                .arg(&venv)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
+            let uv_ok = self
+                .run_setup(Command::new("uv").args(["venv", "--python", "3.11"]).arg(&venv))
+                .is_ok();
             if !uv_ok {
                 self.push_log("uv unavailable — falling back to python3 -m venv".to_string());
-                let status = Command::new("python3")
-                    .arg("-m")
-                    .arg("venv")
-                    .arg(&venv)
-                    .status()?;
-                anyhow::ensure!(status.success(), "python3 -m venv failed");
+                self.run_setup(
+                    Command::new("python3").arg("-m").arg("venv").arg(&venv),
+                )?;
             }
         }
 
         self.set_phase("Installing mlx-audio (a few minutes)…");
-        let installed = Command::new("uv")
-            .arg("pip")
-            .arg("install")
-            .arg("--python")
-            .arg(&python)
-            .args(DEPS)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || Command::new(venv.join("bin/pip"))
-                .arg("install")
-                .args(DEPS)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-        anyhow::ensure!(installed, "dependency install failed");
+        let uv_install = self.run_setup(
+            Command::new("uv").args(["pip", "install", "--python"]).arg(&python).args(DEPS),
+        );
+        if uv_install.is_err() {
+            if self.abort.load(Ordering::Relaxed) {
+                anyhow::bail!("cancelled");
+            }
+            self.run_setup(Command::new(venv.join("bin/pip")).arg("install").args(DEPS))?;
+        }
 
-        // Warm the checkpoint so the first transcription is not a surprise.
         self.set_phase("Downloading model…");
         self.push_log(format!("pre-downloading {}", config.model));
-        let _ = Command::new(&python)
-            .arg("-c")
-            .arg(format!(
-                "from huggingface_hub import snapshot_download; snapshot_download({:?})",
-                config.model
-            ))
-            .status();
+        let literal = serde_json::to_string(&config.model)?;
+        let script = format!(
+            "from huggingface_hub import snapshot_download; snapshot_download({literal})"
+        );
+        if let Err(err) = self.run_setup(Command::new(&python).args(["-c", &script])) {
+            if self.abort.load(Ordering::Relaxed) || err.to_string().contains("cancelled") {
+                anyhow::bail!("cancelled");
+            }
+            self.push_log(format!("model pre-download failed (continues on first use): {err}"));
+        }
 
         anyhow::ensure!(self.deps_ok(&python), "python environment incomplete");
         Ok(())

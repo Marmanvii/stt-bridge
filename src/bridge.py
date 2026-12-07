@@ -13,11 +13,14 @@ again after COHERE_STT_IDLE_SECS without activity.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import hashlib
+import ipaddress
 import json
 import logging
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -61,6 +64,10 @@ ALIASES = {
     "ita": "it", "por": "pt", "nld": "nl", "dut": "nl", "pol": "pl", "ell": "el",
     "gre": "el", "ara": "ar", "jpn": "ja", "kor": "ko", "vie": "vi", "zho": "zh", "chi": "zh",
 }
+
+MAX_BODY = 512 * 1024 * 1024
+PREWARM_RETRY_SECS = 60
+TMP_PREFIX = "cohere-stt-"
 
 _model = None
 _last_activity = 0.0
@@ -142,6 +149,31 @@ def words_of(result) -> list[dict]:
     return out
 
 
+def sweep_temp() -> None:
+    """Remove audio left behind by a previous run that was killed mid-request."""
+    for stale in Path(tempfile.gettempdir()).glob(f"{TMP_PREFIX}*"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+
+def safe_fetch(url: str) -> bytes:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {parsed.scheme}")
+    host = parsed.hostname or ""
+    for info in socket.getaddrinfo(host, None):
+        address = ipaddress.ip_address(info[4][0])
+        if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved:
+            raise ValueError(f"refusing to fetch from {address}")
+    with urllib.request.urlopen(url, timeout=180) as response:  # noqa: S310
+        data = response.read(MAX_BODY + 1)
+    if len(data) > MAX_BODY:
+        raise ValueError("remote audio is too large")
+    return data
+
+
 def split_channels(path: str) -> list[str]:
     """One mono 16 kHz file per channel; the original file when already mono."""
     try:
@@ -165,7 +197,7 @@ def split_channels(path: str) -> list[str]:
     paths = []
     for index in range(channels):
         pcm = (np.clip(frames[:, index], -1.0, 1.0) * 32767).astype(np.int16)
-        handle = tempfile.NamedTemporaryFile(suffix=f".ch{index}.wav", delete=False)
+        handle = tempfile.NamedTemporaryFile(prefix=TMP_PREFIX, suffix=f".ch{index}.wav", delete=False)
         handle.close()
         with wave.open(handle.name, "wb") as out:
             out.setnchannels(1)
@@ -210,6 +242,18 @@ def parent_guard() -> None:
             os._exit(0)
 
 
+_prewarm_failed_at = 0.0
+
+
+def prewarm() -> None:
+    global _prewarm_failed_at
+    try:
+        load_model()
+    except Exception as exc:
+        _prewarm_failed_at = time.time()
+        log.warning("pre-warm failed (retrying in %ss): %s", PREWARM_RETRY_SECS, exc)
+
+
 def monitor() -> None:
     global _last_activity
     while True:
@@ -218,8 +262,8 @@ def monitor() -> None:
             if recording_active():
                 with _lock:
                     _last_activity = time.time()
-                if _model is None:
-                    _executor.submit(load_model)
+                if _model is None and time.time() - _prewarm_failed_at > PREWARM_RETRY_SECS:
+                    _executor.submit(prewarm)
             with _lock:
                 idle = time.time() - _last_activity
                 busy = _inflight > 0
@@ -229,7 +273,22 @@ def monitor() -> None:
             log.exception("monitor tick failed")
 
 
-app = FastAPI(title="cohere-stt bridge")
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI):
+    import asyncio
+
+    app.state.loop = asyncio.get_running_loop()
+    sweep_temp()
+    log.info(
+        "bridge on http://%s:%s model=%s idle=%ss prewarm=%s",
+        HOST, PORT, MODEL, IDLE_SECS, PREWARM,
+    )
+    threading.Thread(target=monitor, name="idle-monitor", daemon=True).start()
+    threading.Thread(target=parent_guard, name="parent-guard", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="cohere-stt bridge", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -291,7 +350,15 @@ async def run(request: Request, paths: list[str], language: str, mode: str):
 @app.post("/listen")
 async def deepgram_listen(request: Request):
     params = {k.lower(): v for k, v in request.query_params.items()}
+    if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        return JSONResponse(
+            {"err_code": "too_large", "err_msg": "audio exceeds 512 MB"}, status_code=413
+        )
     raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return JSONResponse(
+            {"err_code": "too_large", "err_msg": "audio exceeds 512 MB"}, status_code=413
+        )
     content_type = (request.headers.get("content-type") or "").lower()
 
     language = norm_language(params.get("language") or params.get("language_code"))
@@ -321,8 +388,11 @@ async def deepgram_listen(request: Request):
                 {"err_code": "bad_request", "err_msg": 'expected audio body or {"url": ...}'},
                 status_code=400,
             )
-        with urllib.request.urlopen(url, timeout=180) as response:  # noqa: S310
-            raw = response.read()
+        try:
+            raw = safe_fetch(url)
+        except Exception as exc:
+            log.warning("refused url %s: %s", url, exc)
+            return JSONResponse({"err_code": "bad_request", "err_msg": str(exc)}, status_code=400)
         suffix = Path(urllib.parse.urlparse(url).path).suffix or suffix
 
     log.info(
@@ -330,7 +400,7 @@ async def deepgram_listen(request: Request):
         language, content_type or "-", len(raw), params.get("model", "-"),
     )
 
-    seed = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    seed = tempfile.NamedTemporaryFile(prefix=TMP_PREFIX, suffix=suffix, delete=False)
     seed.write(raw)
     seed.close()
 
@@ -388,6 +458,10 @@ async def deepgram_listen(request: Request):
 @app.post("/v1/audio/transcriptions")
 @app.post("/audio/transcriptions")
 async def openai_transcriptions(request: Request):
+    if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        return JSONResponse(
+            {"error": {"message": "audio exceeds 512 MB"}}, status_code=413
+        )
     form = await request.form()
     upload = form.get("file")
     if upload is None or not hasattr(upload, "read"):
@@ -400,7 +474,7 @@ async def openai_transcriptions(request: Request):
         mode = MODE_DEFAULT
 
     suffix = Path(getattr(upload, "filename", "") or "audio.wav").suffix or ".wav"
-    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    tmp = tempfile.NamedTemporaryFile(prefix=TMP_PREFIX, suffix=suffix, delete=False)
     tmp.write(await upload.read())
     tmp.close()
 
@@ -462,19 +536,6 @@ async def fallback_ws(websocket: WebSocket, unknown: str):
         await websocket.send_json({"error": "this bridge only supports batch POST /v1/listen"})
     finally:
         await websocket.close(code=1000)
-
-
-@app.on_event("startup")
-async def startup():
-    import asyncio
-
-    app.state.loop = asyncio.get_running_loop()
-    log.info(
-        "bridge on http://%s:%s model=%s idle=%ss prewarm=%s",
-        HOST, PORT, MODEL, IDLE_SECS, PREWARM,
-    )
-    threading.Thread(target=monitor, name="idle-monitor", daemon=True).start()
-    threading.Thread(target=parent_guard, name="parent-guard", daemon=True).start()
 
 
 if __name__ == "__main__":
