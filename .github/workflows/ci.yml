@@ -22,6 +22,7 @@ jobs:
             libxrandr-dev libxi-dev
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: sh -n install.sh
 
   build-macos:
     runs-on: macos-latest      # arm64 image

@@ -12,10 +12,22 @@ default). A warm mode can load them earlier.
 
 ## Install
 
-Prebuilt archives come from GitHub Actions. Each tagged release attaches a macOS
-bundle and a Linux tarball.
+One line, either platform:
 
-macOS, Apple silicon, with Homebrew:
+```bash
+curl -fsSL https://raw.githubusercontent.com/Marmanvii/stt-bridge/main/install.sh | sh
+```
+
+It fetches the latest release, checks it against `sha256sums.txt`, installs to
+`/Applications` on macOS or `~/.local/bin` on Linux, and replaces a running copy.
+`--version v0.1.5` pins a release, `--launch` starts it afterwards, `--dest DIR`
+installs elsewhere.
+
+Because the download goes through `curl` it carries no quarantine flag, which is
+what lets an ad-hoc signed bundle start without a Gatekeeper dialog. A file saved
+from a browser does carry one; see [If macOS blocks the app](#if-macos-blocks-the-app).
+
+macOS with Homebrew:
 
 ```bash
 brew trust marmanvii/tap                                  # one-time, Homebrew 7
@@ -23,10 +35,11 @@ brew install --cask marmanvii/tap/stt-bridge
 open "/Applications/STT-Bridge.app"
 ```
 
-The cask clears the quarantine flag itself, since the bundle is signed ad-hoc
-rather than notarised.
+Homebrew quarantines cask downloads, so this cask clears the flag itself. It is a
+third-party tap: `brew upgrade` works, but `brew install --cask stt-bridge` will
+not resolve until the app is signed with a Developer ID and notarised.
 
-macOS without Homebrew:
+Manual install, macOS:
 
 ```bash
 curl -L -o stt-bridge.zip \
@@ -35,19 +48,7 @@ ditto -x -k stt-bridge.zip /Applications
 open "/Applications/STT-Bridge.app"
 ```
 
-Downloading with `curl` avoids the quarantine flag, so Gatekeeper does not block
-it. A browser download needs right-click → Open once, because the bundle is signed
-ad-hoc rather than with a Developer ID; notarization needs a paid Apple Developer
-account.
-
-Every release also ships `sha256sums.txt`:
-
-```bash
-curl -sL -O https://github.com/Marmanvii/stt-bridge/releases/latest/download/sha256sums.txt
-shasum -a 256 -c sha256sums.txt
-```
-
-Linux x86_64:
+Manual install, Linux x86_64:
 
 ```bash
 curl -L -o stt-bridge.tar.gz \
@@ -57,9 +58,22 @@ install /tmp/stt-bridge-*/stt-bridge ~/.local/bin/stt-bridge
 stt-bridge
 ```
 
-Linux builds are x86_64, from `ubuntu-24.04`. Inference uses `mlx[cpu]`, which the
-app installs on first run: same models, no Metal, so expect a few times slower
-than an M-series Mac.
+Linux builds come from `ubuntu-24.04`. Inference uses `mlx[cpu]`, which the app
+installs on first run: same models, no Metal, so expect a few times slower than an
+M-series Mac.
+
+### If macOS blocks the app
+
+The bundle is signed ad-hoc rather than with a Developer ID, so Gatekeeper refuses
+quarantined copies. Control-click → Open no longer exists (removed in macOS 15),
+and `spctl --add` was removed in the same release. What still works:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/STT-Bridge.app"
+```
+
+Run it before the first launch and no dialog appears. If the app was already
+blocked, macOS caches that verdict for the path; the command clears it too.
 
 From source (either platform):
 
@@ -185,6 +199,10 @@ cargo test                 # config migration, validation, registry, model ids
 cargo clippy --all-targets -- -D warnings
 ./scripts/smoke.sh         # both APIs against a running bridge
 ```
+
+`install.sh` is the one-liner from [Install](#install): `sh -n install.sh` is the
+only check it gets, since it installs over the running app. Try it with
+`DEST_DIR=/tmp/try ./install.sh --version v0.1.5` to keep the real install intact.
 
 `scripts/update-tap.sh` refreshes the Homebrew cask from a published release.
 
