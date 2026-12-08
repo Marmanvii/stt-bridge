@@ -58,21 +58,28 @@ impl Tray {
             ])?;
 
             let menu_tx = tx.clone();
-            muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: muda::MenuEvent| {
-                let action = match event.id().0.as_str() {
-                    "open" => Some(Action::Open),
-                    "copy" => Some(Action::CopyEndpoint),
-                    "restart" => Some(Action::Restart),
-                    "quit" => Some(Action::Quit),
-                    _ => None,
-                };
-                if let Some(action) = action {
-                    let _ = menu_tx.send(action);
-                }
-            })));
+            muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(
+                move |event: muda::MenuEvent| {
+                    let action = match event.id().0.as_str() {
+                        "open" => Some(Action::Open),
+                        "copy" => Some(Action::CopyEndpoint),
+                        "restart" => Some(Action::Restart),
+                        "quit" => Some(Action::Quit),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        let _ = menu_tx.send(action);
+                    }
+                },
+            )));
 
             tray_icon::TrayIconEvent::set_event_handler(Some(move |event| {
-                if let tray_icon::TrayIconEvent::Click { button, button_state, .. } = event {
+                if let tray_icon::TrayIconEvent::Click {
+                    button,
+                    button_state,
+                    ..
+                } = event
+                {
                     if matches!(button_state, tray_icon::MouseButtonState::Up) {
                         let _ = click_tx.send(Action::Open);
                     }
@@ -87,7 +94,11 @@ impl Tray {
                 .with_menu_on_left_click(false)
                 .build()?;
 
-            Ok(Self { icon, status_item, model_item })
+            Ok(Self {
+                icon,
+                status_item,
+                model_item,
+            })
         }
 
         #[cfg(not(target_os = "macos"))]

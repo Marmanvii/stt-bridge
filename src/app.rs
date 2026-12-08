@@ -1,6 +1,6 @@
 use crate::config::{data_dir, normalize_model, registry, Config, ModelEntry};
-use eframe::egui;
 use crate::supervisor::{self, Cmd, Status, Supervisor};
+use eframe::egui;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -122,19 +122,21 @@ impl App {
         }
     }
 
-    /// Debug helper: `STT_BRIDGE_TRAY_SNAPSHOT=/tmp/shot.png` renders the window
-    /// once, writes it to disk and quits. Used for headless visual checks.
     fn snapshot_tick(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.snapshot.clone() else { return };
+        let Some(path) = self.snapshot.clone() else {
+            return;
+        };
         self.snapshot_frames += 1;
         if !self.snapshot_taken {
             if self.snapshot_frames > 45 {
                 let slot = self.snapshot_image.clone();
-                let callback = egui::ScreenshotCallback::new(move |image: std::sync::Arc<egui::ColorImage>| {
-                    if let Ok(mut guard) = slot.lock() {
-                        *guard = Some((*image).clone());
-                    }
-                });
+                let callback = egui::ScreenshotCallback::new(
+                    move |image: std::sync::Arc<egui::ColorImage>| {
+                        if let Ok(mut guard) = slot.lock() {
+                            *guard = Some((*image).clone());
+                        }
+                    },
+                );
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
                 self.snapshot_taken = true;
             } else {
@@ -157,12 +159,18 @@ impl App {
         }
     }
 
-    fn status_line(&self) -> (String, egui::Color32) {
+    fn status(&self) -> (String, egui::Color32) {
         if let Some(err) = &self.status.error {
-            return (format!("Error — {err}"), egui::Color32::from_rgb(220, 90, 80));
+            return (
+                format!("Error — {err}"),
+                egui::Color32::from_rgb(220, 90, 80),
+            );
         }
         if !self.status.running {
-            return (self.status.phase.clone(), egui::Color32::GRAY);
+            return (
+                self.status.phase.clone(),
+                egui::Color32::from_rgb(150, 150, 150),
+            );
         }
         let memory = if self.status.loaded {
             "model in memory"
@@ -173,6 +181,357 @@ impl App {
             format!("Running — {memory}"),
             egui::Color32::from_rgb(120, 190, 120),
         )
+    }
+
+    fn copied_label(&self) -> &'static str {
+        if self
+            .copied_until
+            .map(|t| t > Instant::now())
+            .unwrap_or(false)
+        {
+            "Copied"
+        } else {
+            "Copy"
+        }
+    }
+
+    // ---- blocks ---------------------------------------------------------
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("STT Bridge");
+            ui.add_space(8.0);
+            let (text, color) = self.status();
+            egui::Frame::new()
+                .fill(color.gamma_multiply(0.18))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 3.5, color);
+                        ui.label(egui::RichText::new(text).color(color).small());
+                    });
+                });
+        });
+        if let Some(capabilities) = &self.status.capabilities {
+            ui.label(
+                egui::RichText::new(format!("detected: {capabilities}"))
+                    .small()
+                    .weak(),
+            );
+        }
+    }
+
+    fn server_block(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Server");
+        ui.horizontal(|ui| {
+            let mut url = self.config.endpoint();
+            ui.add(
+                egui::TextEdit::singleline(&mut url)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(ui.available_width() - 72.0),
+            );
+            if ui.button(self.copied_label()).clicked() {
+                copy_to_clipboard(&self.config.endpoint());
+                self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.draft.api.deepgram, "Deepgram");
+            ui.checkbox(&mut self.draft.api.openai, "OpenAI");
+            ui.label(egui::RichText::new("POST /v1/listen").small().color(
+                if self.draft.api.deepgram {
+                    ui.visuals().weak_text_color()
+                } else {
+                    ui.visuals().weak_text_color().gamma_multiply(0.45)
+                },
+            ));
+            ui.label(
+                egui::RichText::new("POST /v1/audio/transcriptions")
+                    .small()
+                    .color(if self.draft.api.openai {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        ui.visuals().weak_text_color().gamma_multiply(0.45)
+                    }),
+            );
+        });
+    }
+
+    fn model_block(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Model");
+        let selected = self
+            .models
+            .iter()
+            .find(|entry| entry.id == self.draft.model)
+            .map(|entry| format!("{} — {}", entry.label, entry.size))
+            .unwrap_or_else(|| "Custom".to_string());
+        egui::ComboBox::from_id_salt("registry")
+            .width(ui.available_width())
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                let mut family = String::new();
+                for entry in &self.models {
+                    if entry.family != family {
+                        family = entry.family.clone();
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(&family).small().weak());
+                    }
+                    let label = if entry.size.is_empty() {
+                        entry.label.clone()
+                    } else {
+                        format!("{} — {}", entry.label, entry.size)
+                    };
+                    ui.selectable_value(&mut self.draft.model, entry.id.clone(), label);
+                }
+            });
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("id").small().weak());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.draft.model)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("repo id, huggingface.co link, or local path")
+                    .desired_width(f32::INFINITY),
+            );
+        });
+        match self
+            .models
+            .iter()
+            .find(|entry| entry.id == self.draft.model)
+        {
+            Some(entry) => {
+                if !entry.tags.is_empty() {
+                    ui.label(egui::RichText::new(entry.tags.join(" · ")).small().weak());
+                }
+                if !entry.note.is_empty() {
+                    ui.label(egui::RichText::new(&entry.note).small().weak());
+                }
+            }
+            None => {
+                ui.label(
+                    egui::RichText::new("Unlisted checkpoint — capabilities are probed on load.")
+                        .small()
+                        .weak(),
+                );
+            }
+        }
+    }
+
+    fn behaviour_block(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Behaviour");
+        self.behaviour_fields(ui);
+    }
+
+    fn behaviour_fields(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("behaviour")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                ui.label("Port");
+                ui.add(egui::DragValue::new(&mut self.draft.port).range(1024..=65535));
+                ui.end_row();
+
+                ui.label("Release weights");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.draft.idle_secs)
+                            .range(30..=7200)
+                            .suffix(" s"),
+                    );
+                    ui.label(egui::RichText::new("after the last request").small().weak());
+                });
+                ui.end_row();
+
+                ui.label("Warm the model");
+                egui::ComboBox::from_id_salt("warm-mode")
+                    .selected_text(warm_label(&self.draft.warm.mode))
+                    .show_ui(ui, |ui| {
+                        for (value, label) in [
+                            ("none", "never"),
+                            ("process", "while an app runs"),
+                            ("sqlite", "while a database changes"),
+                        ] {
+                            ui.selectable_value(
+                                &mut self.draft.warm.mode,
+                                value.to_string(),
+                                label,
+                            );
+                        }
+                    });
+                ui.end_row();
+
+                if self.draft.warm.mode != "none" {
+                    ui.label(match self.draft.warm.mode.as_str() {
+                        "process" => "App names",
+                        _ => "Database",
+                    });
+                    if self.draft.warm.mode == "sqlite" && self.draft.warm.target.is_empty() {
+                        self.draft.warm.target = crate::config::default_anarlog_db();
+                        self.draft.warm.query = crate::config::WARM_QUERY_ANARLOG.to_string();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.warm.target)
+                            .hint_text(match self.draft.warm.mode.as_str() {
+                                "process" => "Anarlog, hyprnote",
+                                _ => "/path/to/app.db",
+                            })
+                            .desired_width(280.0),
+                    );
+                    ui.end_row();
+                }
+
+                if self.draft.warm.mode == "sqlite" {
+                    ui.label("Active query");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.warm.query)
+                            .hint_text("empty = database written to recently")
+                            .desired_width(280.0),
+                    );
+                    ui.end_row();
+                }
+
+                ui.label("Transcript");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.draft.transcript_mode,
+                        "clean".to_string(),
+                        "clean",
+                    );
+                    ui.selectable_value(
+                        &mut self.draft.transcript_mode,
+                        "verbatim".to_string(),
+                        "verbatim",
+                    );
+                });
+                ui.end_row();
+
+                ui.label("Language");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft.language)
+                        .hint_text("auto")
+                        .desired_width(80.0),
+                );
+                ui.end_row();
+
+                ui.label("On launch");
+                ui.checkbox(&mut self.draft.start_on_launch, "start the bridge");
+                ui.end_row();
+            });
+
+        if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
+            ui.label(
+                egui::RichText::new(
+                    "Anarlog found. Pick \"while a database changes\" to pre-load only while a meeting records.",
+                )
+                .small()
+                .weak(),
+            );
+        }
+        if self.draft.warm.mode == "sqlite" {
+            ui.label(
+                egui::RichText::new(
+                    "macOS asks once for access to that database. Denying it leaves the bridge working.",
+                )
+                .small()
+                .weak(),
+            );
+        }
+    }
+
+    fn logs_block(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Logs");
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for line in &self.status.log {
+                    ui.monospace(egui::RichText::new(line).small());
+                }
+            });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        if let Some(error) = &self.form_error {
+            ui.colored_label(egui::Color32::from_rgb(220, 90, 80), error);
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.dirty, egui::Button::new("Apply & restart"))
+                .clicked()
+            {
+                self.apply();
+            }
+            if self.status.running {
+                if ui.button("Stop").clicked() {
+                    self.sup.send(Cmd::Stop);
+                }
+            } else if ui.button("Start").clicked() {
+                self.sup.send(Cmd::Start(self.config.clone()));
+            }
+            ui.separator();
+            if ui.selectable_label(self.show_logs, "Logs").clicked() {
+                self.show_logs = !self.show_logs;
+            }
+            if ui.button("Support folder").clicked() {
+                open_path(&data_dir());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Quit").clicked() {
+                    self.quit = true;
+                }
+            });
+        });
+    }
+
+    // ---- layouts --------------------------------------------------------
+
+    fn layout_sections(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("header")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)))
+            .show(ui, |ui| self.header(ui));
+
+        egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)))
+            .show(ui, |ui| self.footer(ui));
+
+        if self.show_logs {
+            egui::Panel::bottom("logs")
+                .resizable(true)
+                .size_range(140.0..=360.0)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        section_label(ui, "Logs");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Open file").clicked() {
+                                open_path(&supervisor::log_path());
+                            }
+                        });
+                    });
+                    self.logs_block(ui);
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 6)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.server_block(ui);
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        self.model_block(ui);
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        self.behaviour_block(ui);
+                        ui.add_space(8.0);
+                    });
+            });
     }
 }
 
@@ -196,7 +555,7 @@ impl eframe::App for App {
         }
 
         self.status = self.sup.status();
-        let (line, _color) = self.status_line();
+        let (line, _color) = self.status();
         if let Some(tray) = &self.tray {
             tray.update(&line, &self.config.model);
         }
@@ -207,303 +566,28 @@ impl eframe::App for App {
         if self.start_hidden {
             self.start_hidden = false;
             if self.snapshot.is_none() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
         }
         self.snapshot_tick(ui.ctx());
-        ui.painter().rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
-        let (line, color) = self.status_line();
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.heading("STT Bridge");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Quit").clicked() {
-                        self.quit = true;
-                    }
-                });
-            });
-            ui.label(egui::RichText::new(line).color(color).small());
-            if let Some(capabilities) = &self.status.capabilities {
-                ui.label(
-                    egui::RichText::new(format!("detected: {capabilities}"))
-                        .small()
-                        .weak(),
-                );
-            }
-            ui.add_space(10.0);
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
 
-            ui.group(|ui| {
-                ui.label(egui::RichText::new("Compatible base URL").strong());
-                ui.horizontal(|ui| {
-                    ui.monospace(self.config.endpoint());
-                    let copied = self
-                        .copied_until
-                        .map(|t| t > Instant::now())
-                        .unwrap_or(false);
-                    let label = if copied { "Copied" } else { "Copy" };
-                    if ui.button(label).clicked() {
-                        copy_to_clipboard(&self.config.endpoint());
-                        self.copied_until = Some(Instant::now() + Duration::from_secs(2));
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (enabled, label) in [
-                        (self.config.api.deepgram, "POST /v1/listen"),
-                        (self.config.api.openai, "POST /v1/audio/transcriptions"),
-                    ] {
-                        let text = if enabled {
-                            egui::RichText::new(label).small()
-                        } else {
-                            egui::RichText::new(format!("{label} (off)")).small().weak()
-                        };
-                        ui.label(text);
-                    }
-                });
-            });
+        self.layout_sections(ui);
 
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("API flavors").strong());
-                ui.checkbox(&mut self.draft.api.deepgram, "Deepgram");
-                ui.checkbox(&mut self.draft.api.openai, "OpenAI");
-            });
-
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new("Model").strong());
-            let selected = self
-                .models
-                .iter()
-                .find(|entry| entry.id == self.draft.model)
-                .map(|entry| format!("{} — {}", entry.label, entry.size))
-                .unwrap_or_else(|| "Custom".to_string());
-            egui::ComboBox::from_id_salt("registry")
-                .width(ui.available_width() - 8.0)
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    let mut family = String::new();
-                    for entry in &self.models {
-                        if entry.family != family {
-                            family = entry.family.clone();
-                            ui.add_space(4.0);
-                            ui.label(egui::RichText::new(&family).small().weak());
-                        }
-                        let label = if entry.size.is_empty() {
-                            entry.label.clone()
-                        } else {
-                            format!("{} — {}", entry.label, entry.size)
-                        };
-                        ui.selectable_value(&mut self.draft.model, entry.id.clone(), label);
-                    }
-                });
-            ui.add_space(4.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.draft.model)
-                    .hint_text("repo id, huggingface.co link, or local path")
-                    .desired_width(f32::INFINITY),
-            );
-            if let Some(entry) = self.models.iter().find(|entry| entry.id == self.draft.model) {
-                if !entry.tags.is_empty() {
-                    ui.label(
-                        egui::RichText::new(entry.tags.join(" · ")).small().weak(),
-                    );
-                }
-                if !entry.note.is_empty() {
-                    ui.label(egui::RichText::new(&entry.note).small().weak());
-                }
-            } else {
-                ui.label(
-                    egui::RichText::new(
-                        "Unlisted checkpoint: accepted, capabilities are probed when it loads.",
-                    )
-                    .small()
-                    .weak(),
-                );
-            }
-
-            ui.add_space(10.0);
-            ui.collapsing("Advanced", |ui| {
-                egui::Grid::new("advanced")
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Port");
-                        ui.add(egui::DragValue::new(&mut self.draft.port).range(1024..=65535));
-                        ui.end_row();
-
-                        ui.label("Release weights after");
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.idle_secs)
-                                .range(30..=7200)
-                                .suffix(" s"),
-                        );
-                        ui.end_row();
-
-                        ui.label("Transcript");
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(
-                                &mut self.draft.transcript_mode,
-                                "clean".to_string(),
-                                "clean",
-                            );
-                            ui.selectable_value(
-                                &mut self.draft.transcript_mode,
-                                "verbatim".to_string(),
-                                "verbatim",
-                            );
-                        });
-                        ui.end_row();
-
-                        ui.label("Language");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.language)
-                                .hint_text("auto")
-                                .desired_width(80.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("Warm the model");
-                        ui.horizontal(|ui| {
-                            egui::ComboBox::from_id_salt("warm-mode")
-                                .selected_text(warm_label(&self.draft.warm.mode))
-                                .show_ui(ui, |ui| {
-                                    for (value, label) in [
-                                        ("none", "never"),
-                                        ("process", "while an app runs"),
-                                        ("sqlite", "while a database changes"),
-                                    ] {
-                                        ui.selectable_value(
-                                            &mut self.draft.warm.mode,
-                                            value.to_string(),
-                                            label,
-                                        );
-                                    }
-                                });
-                        });
-                        ui.end_row();
-
-                        if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
-                            ui.label("");
-                            ui.label(
-                                egui::RichText::new(
-                                    "Anarlog found. Switching to 'while a database changes' pre-loads the model only while a meeting records.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                            ui.end_row();
-                        }
-
-                        if self.draft.warm.mode == "sqlite" {
-                            if self.draft.warm.target.is_empty() {
-                                self.draft.warm.target = crate::config::default_anarlog_db();
-                            }
-                            if self.draft.warm.query.is_empty() {
-                                self.draft.warm.query =
-                                    crate::config::WARM_QUERY_ANARLOG.to_string();
-                            }
-                            ui.label("");
-                            ui.label(
-                                egui::RichText::new(
-                                    "macOS asks once for access to that database. Deny it and the model simply loads on demand.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                            ui.end_row();
-                        }
-
-                        if self.draft.warm.mode != "none" {
-                            ui.label(match self.draft.warm.mode.as_str() {
-                                "process" => "App names",
-                                _ => "Database",
-                            });
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.draft.warm.target)
-                                    .hint_text(match self.draft.warm.mode.as_str() {
-                                        "process" => "Anarlog, hyprnote",
-                                        _ => "/path/to/app.db",
-                                    })
-                                    .desired_width(260.0),
-                            );
-                            ui.end_row();
-                        }
-
-                        if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
-                            ui.label("");
-                            ui.label(
-                                egui::RichText::new(
-                                    "Anarlog found. Switching to 'while a database changes' pre-loads the model only while a meeting records.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                            ui.end_row();
-                        }
-
-                        if self.draft.warm.mode == "sqlite" {
-                            ui.label("Active query");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.draft.warm.query)
-                                    .hint_text("empty = database written to recently")
-                                    .desired_width(260.0),
-                            );
-                            ui.end_row();
-                        }
-
-                        ui.label("Start bridge on launch");
-                        ui.checkbox(&mut self.draft.start_on_launch, "");
-                        ui.end_row();
-                    });
-            });
-
-            self.mark_dirty();
-            if let Some(error) = &self.form_error {
-                ui.add_space(4.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(220, 90, 80),
-                    egui::RichText::new(error).small(),
-                );
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(self.dirty, egui::Button::new("Apply & restart"))
-                    .clicked()
-                {
-                    self.apply();
-                }
-                if self.status.running {
-                    if ui.button("Stop").clicked() {
-                        self.sup.send(Cmd::Stop);
-                    }
-                } else if ui.button("Start").clicked() {
-                    self.sup.send(Cmd::Start(self.config.clone()));
-                }
-                if ui.button("Logs").clicked() {
-                    self.show_logs = !self.show_logs;
-                }
-                if ui.button("Open log file").clicked() {
-                    open_path(&supervisor::log_path());
-                }
-                if ui.button("Support folder").clicked() {
-                    open_path(&data_dir());
-                }
-            });
-
-            if self.show_logs {
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical()
-                    .max_height(150.0)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in self.status.log.iter().rev().take(120).rev() {
-                            ui.monospace(egui::RichText::new(line).small());
-                        }
-                    });
-            }
-        });
+        self.mark_dirty();
     }
+}
+
+fn section_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text.to_uppercase())
+            .small()
+            .strong()
+            .color(ui.visuals().weak_text_color()),
+    );
+    ui.add_space(4.0);
 }
 
 fn write_png(path: &std::path::Path, image: &egui::ColorImage) -> anyhow::Result<()> {
@@ -533,7 +617,8 @@ pub fn copy_to_clipboard(text: &str) {
     #[cfg(target_os = "macos")]
     let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
     #[cfg(not(target_os = "macos"))]
-    let candidates: &[(&str, &[&str])] = &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"])];
+    let candidates: &[(&str, &[&str])] =
+        &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"])];
 
     for (program, args) in candidates {
         if let Ok(mut child) = std::process::Command::new(program)

@@ -56,7 +56,10 @@ pub struct ApiConfig {
 
 impl Default for ApiConfig {
     fn default() -> Self {
-        Self { deepgram: true, openai: true }
+        Self {
+            deepgram: true,
+            openai: true,
+        }
     }
 }
 
@@ -82,7 +85,11 @@ impl Default for WarmConfig {
     /// No pre-warming by default: nothing is loaded until a request arrives.
     /// The other modes are opt-in for people who would rather hide the load time.
     fn default() -> Self {
-        Self { mode: "none".to_string(), target: String::new(), query: String::new() }
+        Self {
+            mode: "none".to_string(),
+            target: String::new(),
+            query: String::new(),
+        }
     }
 }
 
@@ -134,9 +141,7 @@ pub fn anarlog_installed() -> bool {
 
 fn which(program: &str) -> bool {
     std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|dir| dir.join(program).exists())
-        })
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).exists()))
         .unwrap_or(false)
 }
 
@@ -202,8 +207,15 @@ pub fn migrate(raw: serde_json::Value) -> serde_json::Value {
     }
 
     if !value.contains_key("warm") {
-        let db = value.get("anarlog_db").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let prewarm = value.get("prewarm").and_then(|v| v.as_bool()).unwrap_or(false);
+        let db = value
+            .get("anarlog_db")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let prewarm = value
+            .get("prewarm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let warm = if !db.is_empty() {
             serde_json::json!({ "mode": "sqlite", "target": db, "query": WARM_QUERY_ANARLOG })
         } else if prewarm {
@@ -278,13 +290,20 @@ mod tests {
             "  CohereLabs/cohere-transcribe-2.0  ",
             "https://huggingface.co/CohereLabs/cohere-transcribe-2.0/blob/main/config.json",
         ] {
-            assert_eq!(normalize_model(input), "CohereLabs/cohere-transcribe-2.0", "{input}");
+            assert_eq!(
+                normalize_model(input),
+                "CohereLabs/cohere-transcribe-2.0",
+                "{input}"
+            );
         }
     }
 
     #[test]
     fn keeps_local_paths_untouched() {
-        assert_eq!(normalize_model("/Users/me/models/whisper"), "/Users/me/models/whisper");
+        assert_eq!(
+            normalize_model("/Users/me/models/whisper"),
+            "/Users/me/models/whisper"
+        );
     }
 
     #[test]
@@ -328,17 +347,26 @@ mod tests {
         config.model.clear();
         assert!(config.validate().is_err());
 
-        let config = Config { port: 80, ..Config::default() };
-        assert!(config.validate().is_err());
-
         let config = Config {
-            api: ApiConfig { deepgram: false, openai: false },
+            port: 80,
             ..Config::default()
         };
         assert!(config.validate().is_err());
 
         let config = Config {
-            warm: WarmConfig { mode: "sqlite".into(), ..WarmConfig::default() },
+            api: ApiConfig {
+                deepgram: false,
+                openai: false,
+            },
+            ..Config::default()
+        };
+        assert!(config.validate().is_err());
+
+        let config = Config {
+            warm: WarmConfig {
+                mode: "sqlite".into(),
+                ..WarmConfig::default()
+            },
             ..Config::default()
         };
         assert!(config.validate().is_err());

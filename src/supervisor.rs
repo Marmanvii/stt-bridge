@@ -7,7 +7,12 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const DEPS: &[&str] = &["mlx-audio", "fastapi", "uvicorn[standard]", "python-multipart"];
+const DEPS: &[&str] = &[
+    "mlx-audio",
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+];
 /// MLX ships Linux wheels for CUDA and CPU; macOS wheels are Metal-only.
 #[cfg(target_os = "linux")]
 const PLATFORM_DEPS: &[&str] = &["mlx[cpu]"];
@@ -52,7 +57,12 @@ impl Supervisor {
             let abort = abort.clone();
             move || Worker::new(rx, status, abort).run()
         });
-        Self { tx, status, worker: Some(worker), abort }
+        Self {
+            tx,
+            status,
+            worker: Some(worker),
+            abort,
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -88,7 +98,13 @@ struct Worker {
 
 impl Worker {
     fn new(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>, abort: Arc<AtomicBool>) -> Self {
-        Self { rx, status, child: None, config: None, abort }
+        Self {
+            rx,
+            status,
+            child: None,
+            config: None,
+            abort,
+        }
     }
 
     /// Spawns a long-running setup command and keeps the worker responsive:
@@ -136,7 +152,11 @@ impl Worker {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
             let _ = writeln!(file, "{line}");
         }
         self.mutate(|status| {
@@ -234,8 +254,10 @@ impl Worker {
         std::thread::spawn(move || {
             let reader = BufReader::new(source);
             for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut file) =
-                    std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                if let Ok(mut file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
                 {
                     let _ = writeln!(file, "{line}");
                 }
@@ -284,7 +306,9 @@ impl Worker {
             self.set_error("bridge process exited — see log");
             return;
         }
-        let Some(config) = self.config.clone() else { return };
+        let Some(config) = self.config.clone() else {
+            return;
+        };
         if self.child.is_none() {
             return;
         }
@@ -303,7 +327,9 @@ impl Worker {
                     let capabilities = json["capabilities"].as_object().map(|caps| {
                         ["language", "transcript_mode", "word_timestamps", "hotwords"]
                             .iter()
-                            .filter(|key| caps.get(**key).and_then(|v| v.as_bool()).unwrap_or(false))
+                            .filter(|key| {
+                                caps.get(**key).and_then(|v| v.as_bool()).unwrap_or(false)
+                            })
                             .map(|key| key.replace('_', " "))
                             .collect::<Vec<_>>()
                             .join(" · ")
@@ -349,13 +375,15 @@ impl Worker {
         if !python.exists() {
             self.set_phase("Creating virtualenv…");
             let uv_ok = self
-                .run_setup(Command::new("uv").args(["venv", "--python", "3.11"]).arg(&venv))
+                .run_setup(
+                    Command::new("uv")
+                        .args(["venv", "--python", "3.11"])
+                        .arg(&venv),
+                )
                 .is_ok();
             if !uv_ok {
                 self.push_log("uv unavailable — falling back to python3 -m venv".to_string());
-                self.run_setup(
-                    Command::new("python3").arg("-m").arg("venv").arg(&venv),
-                )?;
+                self.run_setup(Command::new("python3").arg("-m").arg("venv").arg(&venv))?;
             }
         }
 
@@ -382,14 +410,15 @@ impl Worker {
         self.set_phase("Downloading model…");
         self.push_log(format!("pre-downloading {}", config.model));
         let literal = serde_json::to_string(&config.model)?;
-        let script = format!(
-            "from huggingface_hub import snapshot_download; snapshot_download({literal})"
-        );
+        let script =
+            format!("from huggingface_hub import snapshot_download; snapshot_download({literal})");
         if let Err(err) = self.run_setup(Command::new(&python).args(["-c", &script])) {
             if self.abort.load(Ordering::Relaxed) || err.to_string().contains("cancelled") {
                 anyhow::bail!("cancelled");
             }
-            self.push_log(format!("model pre-download failed (continues on first use): {err}"));
+            self.push_log(format!(
+                "model pre-download failed (continues on first use): {err}"
+            ));
         }
 
         anyhow::ensure!(self.deps_ok(&python), "python environment incomplete");
@@ -407,7 +436,11 @@ impl Worker {
 }
 
 fn flag(enabled: bool) -> &'static str {
-    if enabled { "1" } else { "0" }
+    if enabled {
+        "1"
+    } else {
+        "0"
+    }
 }
 
 pub fn venv_python() -> PathBuf {

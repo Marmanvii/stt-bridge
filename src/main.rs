@@ -13,8 +13,8 @@ fn main() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([560.0, 620.0])
-            .with_min_inner_size([480.0, 420.0])
+            .with_inner_size([620.0, 545.0])
+            .with_min_inner_size([520.0, 420.0])
             .with_title("STT Bridge")
             .with_visible(visible),
         ..Default::default()
