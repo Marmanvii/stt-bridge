@@ -33,12 +33,12 @@ jobs:
         run: ./scripts/make-app.sh
       - name: Check the bundle
         run: |
-          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "dist/STT Bridge.app/Contents/Info.plist"
-          codesign -dv "dist/STT Bridge.app" 2>&1 | grep Signature
+          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "dist/STT-Bridge.app/Contents/Info.plist"
+          codesign -dv "dist/STT-Bridge.app" 2>&1 | grep Signature
       - uses: actions/upload-artifact@v4
         with:
           name: STT-Bridge-macos-arm64
-          path: dist/STT Bridge.app
+          path: dist/STT-Bridge.app
           if-no-files-found: error
 
   build-linux:

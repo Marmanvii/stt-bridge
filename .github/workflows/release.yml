@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p out
           # ditto keeps the bundle layout and the ad-hoc signature intact
-          ditto -c -k --keepParent "dist/STT Bridge.app" \
+          ditto -c -k --keepParent "dist/STT-Bridge.app" \
             "out/STT-Bridge-macos-arm64.zip"
           (cd out && shasum -a 256 *.zip) > out/sha256-macos.txt
       - uses: actions/upload-artifact@v4

@@ -21,7 +21,7 @@ macOS, Apple silicon:
 curl -L -o stt-bridge.zip \
   https://github.com/Marmanvii/stt-bridge/releases/latest/download/STT-Bridge-macos-arm64.zip
 ditto -x -k stt-bridge.zip /Applications
-open "/Applications/STT Bridge.app"
+open "/Applications/STT-Bridge.app"
 ```
 
 Downloading with `curl` avoids the quarantine flag, so Gatekeeper does not block

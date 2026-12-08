@@ -14,7 +14,7 @@ command -v cargo >/dev/null 2>&1 || { echo "cargo not found — install Rust: ht
 VERSION="${VERSION:-$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["packages"][0]["version"])')}"
 cargo build --release
 
-APP="dist/STT Bridge.app"
+APP="dist/STT-Bridge.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/stt-bridge "$APP/Contents/MacOS/stt-bridge"
