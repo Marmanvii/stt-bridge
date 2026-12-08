@@ -160,6 +160,9 @@ pub fn normalize_model(input: &str) -> String {
     for prefix in [
         "https://huggingface.co/",
         "http://huggingface.co/",
+        "https://www.huggingface.co/",
+        "huggingface.co/",
+        "www.huggingface.co/",
         "https://hf.co/",
         "http://hf.co/",
         "hf.co/",
@@ -169,9 +172,9 @@ pub fn normalize_model(input: &str) -> String {
             break;
         }
     }
-    for suffix in ["/tree/main", "/resolve/main", "/blob/main"] {
-        if let Some(rest) = value.strip_suffix(suffix) {
-            value = rest.to_string();
+    for marker in ["/tree/", "/blob/", "/resolve/", "/raw/"] {
+        if let Some(index) = value.find(marker) {
+            value.truncate(index);
         }
     }
     value.trim_end_matches('/').to_string()
@@ -276,5 +279,95 @@ impl Config {
             return Err("Warm trigger needs a target".to_string());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_hugging_face_links() {
+        for input in [
+            "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+            "huggingface.co/CohereLabs/cohere-transcribe-2.0/",
+            "hf.co/CohereLabs/cohere-transcribe-2.0/tree/main",
+            "  CohereLabs/cohere-transcribe-2.0  ",
+            "https://huggingface.co/CohereLabs/cohere-transcribe-2.0/blob/main/config.json",
+        ] {
+            assert_eq!(normalize_model(input), "CohereLabs/cohere-transcribe-2.0", "{input}");
+        }
+    }
+
+    #[test]
+    fn keeps_local_paths_untouched() {
+        assert_eq!(normalize_model("/Users/me/models/whisper"), "/Users/me/models/whisper");
+    }
+
+    #[test]
+    fn migrates_v1_config() {
+        let legacy = serde_json::json!({
+            "model": "mlx-community/parakeet-tdt-0.6b-v3",
+            "port": 9000,
+            "idle_secs": 90,
+            "transcript_mode": "verbatim",
+            "prewarm": true,
+            "anarlog_db": "/tmp/app.db",
+            "force_language": "es",
+            "start_on_launch": false
+        });
+        let config: Config = serde_json::from_value(migrate(legacy)).expect("migrated config");
+        assert_eq!(config.model, "mlx-community/parakeet-tdt-0.6b-v3");
+        assert_eq!(config.port, 9000);
+        assert_eq!(config.idle_secs, 90);
+        assert_eq!(config.transcript_mode, "verbatim");
+        assert_eq!(config.language, "es");
+        assert_eq!(config.warm.mode, "sqlite");
+        assert_eq!(config.warm.target, "/tmp/app.db");
+        assert!(config.warm.query.contains("kind='meeting'"));
+        assert!(!config.start_on_launch);
+        assert!(config.api.deepgram && config.api.openai);
+    }
+
+    #[test]
+    fn migrates_prewarm_without_database_to_process_mode() {
+        let config: Config = serde_json::from_value(migrate(serde_json::json!({
+            "prewarm": true
+        })))
+        .expect("migrated config");
+        assert_eq!(config.warm.mode, "process");
+        assert_eq!(config.warm.target, "Anarlog");
+    }
+
+    #[test]
+    fn validates_bad_input() {
+        let mut config = Config::default();
+        config.model.clear();
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.port = 80;
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.api = ApiConfig { deepgram: false, openai: false };
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.warm = WarmConfig { mode: "sqlite".into(), target: String::new(), query: String::new() };
+        assert!(config.validate().is_err());
+
+        assert!(Config::default().validate().is_ok());
+    }
+
+    #[test]
+    fn registry_has_unique_ids() {
+        let entries = registry();
+        assert!(entries.len() >= 5);
+        let mut ids: Vec<_> = entries.iter().map(|entry| entry.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), entries.len(), "duplicate ids in models.json");
+        assert!(entries.iter().all(|entry| !entry.family.is_empty()));
     }
 }

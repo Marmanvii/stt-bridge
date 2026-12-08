@@ -770,11 +770,25 @@ async def openai_transcriptions(request: Request):
     tmp.write(await upload.read())
     tmp.close()
 
+    # OpenAI clients send one mixed recording, but a stereo upload would be
+    # downmixed by the model (some reject it outright), so use channel 0.
+    paths = split_channels(tmp.name)
+    extra = [path for path in paths if path != tmp.name][1:]
+    for path in extra:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if len(paths) > 1:
+        log.info("openai input had %d channels; using the first", len(paths))
+
     try:
-        transcription = await run(request, [tmp.name], language, mode)
+        transcription = await run(request, [paths[0]], language, mode)
     except Exception as exc:
         log.exception("transcription failed")
         return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
+    if len(paths) > 1:
+        transcription.notes.append(f"stereo input: channel 0 of {len(paths)}")
 
     return openai_payload(transcription, response_format)
 
