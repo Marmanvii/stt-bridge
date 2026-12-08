@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 import uvicorn
+from dataclasses import dataclass, field
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -167,6 +168,41 @@ def build_generate_kwargs(caps: dict, language: str, mode: str, hotwords: list[s
     return kwargs, notes
 
 
+# --- transcript model ------------------------------------------------------
+
+
+@dataclass
+class Word:
+    text: str
+    start: float
+    end: float
+
+
+@dataclass
+class Segment:
+    text: str
+    start: float
+    end: float
+    words: list[Word] = field(default_factory=list)
+
+
+@dataclass
+class Channel:
+    transcript: str
+    language: str
+    words: list[Word] = field(default_factory=list)
+    segments: list[Segment] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    duration: float = 0.0
+
+
+@dataclass
+class Transcription:
+    channels: list[Channel]
+    duration: float
+    notes: list[str] = field(default_factory=list)
+
+
 # --- engine ---------------------------------------------------------------
 
 def load_model():
@@ -220,24 +256,81 @@ def transcribe(path: str, language: str, mode: str, hotwords: list[str] | None =
         ",".join(sorted(kwargs)) or "-",
         f" | {'; '.join(notes)}" if notes else "",
     )
-    return result, notes
+    channel = to_channel(result, language, audio_duration(path))
+    for note in channel.notes:
+        if note not in notes:
+            notes.append(note)
+    return channel, notes
 
 
-def words_of(result) -> list[dict]:
-    out = []
-    for seg in getattr(result, "segments", None) or []:
-        for word in seg.get("words") or []:
-            text = str(word.get("word", "") or "")
-            out.append(
-                {
-                    "word": text,
-                    "punctuated_word": text,
-                    "start": float(word.get("start", 0.0) or 0.0),
-                    "end": float(word.get("end", 0.0) or 0.0),
-                    "confidence": 1.0,
-                }
+def to_segments(result) -> list[Segment]:
+    segments = []
+    for raw in getattr(result, "segments", None) or []:
+        words = [
+            Word(
+                text=str(word.get("word", "") or ""),
+                start=float(word.get("start", 0.0) or 0.0),
+                end=float(word.get("end", 0.0) or 0.0),
             )
-    return out
+            for word in raw.get("words") or []
+        ]
+        segments.append(
+            Segment(
+                text=str(raw.get("text", "") or ""),
+                start=float(raw.get("start", 0.0) or 0.0),
+                end=float(raw.get("end", 0.0) or 0.0),
+                words=words,
+            )
+        )
+    return segments
+
+
+def interpolate_words(segment: Segment) -> list[Word]:
+    """Spread a segment's text over its duration, proportional to token length."""
+    tokens = segment.text.split()
+    span = max(segment.end - segment.start, 0.0)
+    if not tokens or span <= 0:
+        return []
+    total = sum(len(token) for token in tokens)
+    words = []
+    cursor = segment.start
+    for token in tokens:
+        share = len(token) / total * span
+        words.append(Word(text=token, start=round(cursor, 3), end=round(cursor + share, 3)))
+        cursor += share
+    return words
+
+
+def audio_duration(path: str) -> float:
+    try:
+        import miniaudio
+
+        return float(miniaudio.get_file_info(path).duration)
+    except Exception:
+        return 0.0
+
+
+def to_channel(result, language: str, duration: float = 0.0) -> Channel:
+    segments = to_segments(result)
+    if not segments:
+        text = (getattr(result, "text", "") or "").strip()
+        if text:
+            segments = [Segment(text=text, start=0.0, end=duration)]
+    interpolated = False
+    for segment in segments:
+        if not segment.words:
+            segment.words = interpolate_words(segment)
+            interpolated = interpolated or bool(segment.words)
+    words = [word for segment in segments for word in segment.words]
+    channel = Channel(
+        transcript=getattr(result, "text", "") or "",
+        language=getattr(result, "language", None) or language,
+        words=words,
+        segments=segments,
+        duration=duration,
+    )
+    channel.notes = ["word timings interpolated from segments"] if interpolated else []
+    return channel
 
 
 def sweep_temp() -> None:
@@ -397,7 +490,92 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="stt-bridge bridge", lifespan=lifespan)
+# --- serializers -----------------------------------------------------------
+
+
+def deepgram_payload(transcription: Transcription, raw: bytes) -> dict:
+    duration = max(
+        transcription.duration,
+        max(
+            (word.end for channel in transcription.channels for word in channel.words),
+            default=0.0,
+        ),
+    )
+    channels = [
+        {
+            "alternatives": [
+                {
+                    "transcript": channel.transcript,
+                    "confidence": 1.0,
+                    "words": [
+                        {
+                            "word": word.text,
+                            "punctuated_word": word.text,
+                            "start": word.start,
+                            "end": word.end,
+                            "confidence": 1.0,
+                        }
+                        for word in channel.words
+                    ],
+                }
+            ],
+            "detected_language": channel.language,
+            "language_confidence": 1.0,
+        }
+        for channel in transcription.channels
+    ]
+    return {
+        "metadata": {
+            "transaction_key": "deprecated",
+            "request_id": uuid.uuid4().hex,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "duration": duration,
+            "channels": len(channels),
+            "models": [MODEL],
+            "model_info": {"name": MODEL},
+        },
+        "results": {"channels": channels},
+    }
+
+
+def openai_payload(transcription: Transcription, response_format: str):
+    channel = transcription.channels[0] if transcription.channels else Channel("", "auto")
+    if response_format == "text":
+        return PlainTextResponse(channel.transcript)
+
+    segments = [
+        {
+            "id": index,
+            "start": segment.start,
+            "end": segment.end,
+            "text": segment.text,
+            "words": [
+                {"word": word.text, "start": word.start, "end": word.end}
+                for word in segment.words
+            ],
+        }
+        for index, segment in enumerate(channel.segments)
+    ]
+    if response_format in ("", "json") and not segments:
+        return JSONResponse({"text": channel.transcript})
+    return JSONResponse(
+        {
+            "task": "transcribe",
+            "language": channel.language,
+            "text": channel.transcript,
+            "segments": segments,
+            "words": [
+                {"word": word.text, "start": word.start, "end": word.end}
+                for word in channel.words
+            ],
+        }
+    )
+
+
+# --- routes ----------------------------------------------------------------
+
+app = FastAPI(title="stt-bridge", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -433,17 +611,25 @@ def models():
     return {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
 
 
-async def run(request: Request, paths: list[str], language: str, mode: str, hotwords=None):
+async def run(request: Request, paths: list[str], language: str, mode: str, hotwords=None) -> Transcription:
     global _inflight, _last_activity
     with _lock:
         _inflight += 1
         _last_activity = time.time()
     try:
         loop = request.app.state.loop
-        return [
-            await loop.run_in_executor(_executor, transcribe, path, language, mode, hotwords)
-            for path in paths
-        ]
+        channels: list[Channel] = []
+        notes: list[str] = []
+        for path in paths:
+            channel, channel_notes = await loop.run_in_executor(
+                _executor, transcribe, path, language, mode, hotwords
+            )
+            channels.append(channel)
+            for note in channel_notes:
+                if note not in notes:
+                    notes.append(note)
+        duration = max((c.duration for c in channels), default=0.0)
+        return Transcription(channels=channels, duration=duration, notes=notes)
     finally:
         with _lock:
             _inflight -= 1
@@ -521,46 +707,16 @@ async def deepgram_listen(request: Request):
             pass
 
     try:
-        results = await run(request, paths, language, mode)
+        transcription = await run(request, paths, language, mode)
     except Exception as exc:
         log.exception("listen failed")
         return JSONResponse(
             {"err_code": "transcription_failed", "err_msg": str(exc)}, status_code=500
         )
 
-    channels = []
-    duration = 0.0
-    for result, _notes in results:
-        words = words_of(result)
-        duration = max(duration, max((w["end"] for w in words), default=0.0))
-        channels.append(
-            {
-                "alternatives": [
-                    {
-                        "transcript": getattr(result, "text", "") or "",
-                        "confidence": 1.0,
-                        "words": words,
-                    }
-                ],
-                "detected_language": language,
-                "language_confidence": 1.0,
-            }
-        )
-
     return JSONResponse(
-        {
-            "metadata": {
-                "transaction_key": "deprecated",
-                "request_id": uuid.uuid4().hex,
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                "duration": duration,
-                "channels": len(channels),
-                "models": [MODEL],
-                "model_info": {"name": MODEL, "version": "2.0", "arch": "conformer"},
-            },
-            "results": {"channels": channels},
-        }
+        deepgram_payload(transcription, raw),
+        headers={"x-stt-bridge-notes": "; ".join(transcription.notes)},
     )
 
 
@@ -588,37 +744,12 @@ async def openai_transcriptions(request: Request):
     tmp.close()
 
     try:
-        results = await run(request, [tmp.name], language, mode)
+        transcription = await run(request, [tmp.name], language, mode)
     except Exception as exc:
         log.exception("transcription failed")
         return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
 
-    result, _notes = results[0]
-    text = getattr(result, "text", "") or ""
-    if response_format == "text":
-        return PlainTextResponse(text)
-
-    segments = []
-    for index, seg in enumerate(getattr(result, "segments", None) or []):
-        segments.append(
-            {
-                "id": index,
-                "start": float(seg.get("start", 0.0) or 0.0),
-                "end": float(seg.get("end", 0.0) or 0.0),
-                "text": str(seg.get("text", "") or ""),
-                "words": [
-                    {"word": str(w.get("word", "")), "start": float(w.get("start", 0.0)),
-                     "end": float(w.get("end", 0.0))}
-                    for w in (seg.get("words") or [])
-                ],
-            }
-        )
-    if response_format in ("", "json") and not segments:
-        return JSONResponse({"text": text})
-    return JSONResponse(
-        {"task": "transcribe", "language": language, "text": text,
-         "segments": segments, "words": words_of(result)}
-    )
+    return openai_payload(transcription, response_format)
 
 
 @app.post("/{unknown:path}")
