@@ -382,6 +382,37 @@ impl eframe::App for App {
                         });
                         ui.end_row();
 
+                        if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
+                            ui.label("");
+                            ui.label(
+                                egui::RichText::new(
+                                    "Anarlog found. Switching to 'while a database changes' pre-loads the model only while a meeting records.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.end_row();
+                        }
+
+                        if self.draft.warm.mode == "sqlite" {
+                            if self.draft.warm.target.is_empty() {
+                                self.draft.warm.target = crate::config::default_anarlog_db();
+                            }
+                            if self.draft.warm.query.is_empty() {
+                                self.draft.warm.query =
+                                    crate::config::WARM_QUERY_ANARLOG.to_string();
+                            }
+                            ui.label("");
+                            ui.label(
+                                egui::RichText::new(
+                                    "macOS asks once for access to that database. Deny it and the model simply loads on demand.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.end_row();
+                        }
+
                         if self.draft.warm.mode != "none" {
                             ui.label(match self.draft.warm.mode.as_str() {
                                 "process" => "App names",
@@ -394,6 +425,18 @@ impl eframe::App for App {
                                         _ => "/path/to/app.db",
                                     })
                                     .desired_width(260.0),
+                            );
+                            ui.end_row();
+                        }
+
+                        if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
+                            ui.label("");
+                            ui.label(
+                                egui::RichText::new(
+                                    "Anarlog found. Switching to 'while a database changes' pre-loads the model only while a meeting records.",
+                                )
+                                .small()
+                                .weak(),
                             );
                             ui.end_row();
                         }

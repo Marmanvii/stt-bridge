@@ -424,26 +424,35 @@ def _sqlite_active(path: str, query: str) -> bool:
         stamped = [db, Path(f"{db}-wal")]
         newest = max((p.stat().st_mtime for p in stamped if p.exists()), default=0.0)
         return time.time() - newest < 15
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
-        try:
-            return con.execute(query).fetchone() is not None
-        finally:
-            con.close()
-    except Exception as exc:
+        return con.execute(query).fetchone() is not None
+    except sqlite3.Error as exc:
         log.debug("warm query failed: %s", exc)
         return False
+    finally:
+        con.close()
 
 
 def warm_active() -> bool:
+    global _warm_probe_failures, WARM_MODE
     if WARM_MODE == "process":
         return _process_running(WARM_TARGET)
-    if WARM_MODE == "sqlite":
+    if WARM_MODE != "sqlite":
+        return False
+    try:
         return _sqlite_active(WARM_TARGET, WARM_QUERY)
-    return False
+    except PermissionError as exc:
+        _warm_probe_failures += 1
+        if _warm_probe_failures >= WARM_MAX_PROBE_FAILURES:
+            WARM_MODE = "none"
+            log.warning("cannot read %s (%s); warm-up disabled", WARM_TARGET, exc)
+        return False
 
 
 _prewarm_failed_at = 0.0
+_warm_probe_failures = 0
+WARM_MAX_PROBE_FAILURES = 5
 
 
 def prewarm() -> None:

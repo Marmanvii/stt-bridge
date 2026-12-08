@@ -35,9 +35,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>STT Bridge listens on 127.0.0.1 for transcription requests from local apps.</string>
 </dict>
 </plist>
 PLIST
+
+# Ad-hoc signing gives the bundle a stable identity, so macOS remembers
+# permission decisions instead of asking again after every rebuild.
+codesign --force --sign - --timestamp=none "$APP" 2>/dev/null || \
+  echo "warning: ad-hoc signing failed; permission prompts may repeat"
 
 echo "built $APP"
 echo "run with: open '$APP'   (or drag it to /Applications)"

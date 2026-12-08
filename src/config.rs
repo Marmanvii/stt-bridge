@@ -79,23 +79,10 @@ pub struct WarmConfig {
 }
 
 impl Default for WarmConfig {
+    /// No pre-warming by default: nothing is loaded until a request arrives.
+    /// The other modes are opt-in for people who would rather hide the load time.
     fn default() -> Self {
-        let db = default_anarlog_db();
-        if !db.is_empty() {
-            Self {
-                mode: "sqlite".to_string(),
-                target: db,
-                query: WARM_QUERY_ANARLOG.to_string(),
-            }
-        } else if anarlog_installed() {
-            Self {
-                mode: "process".to_string(),
-                target: "Anarlog".to_string(),
-                query: String::new(),
-            }
-        } else {
-            Self { mode: "none".to_string(), target: String::new(), query: String::new() }
-        }
+        Self { mode: "none".to_string(), target: String::new(), query: String::new() }
     }
 }
 
@@ -137,7 +124,7 @@ pub fn default_anarlog_db() -> String {
     }
 }
 
-fn anarlog_installed() -> bool {
+pub fn anarlog_installed() -> bool {
     if cfg!(target_os = "macos") {
         std::path::Path::new("/Applications/Anarlog.app").exists()
     } else {
@@ -218,11 +205,7 @@ pub fn migrate(raw: serde_json::Value) -> serde_json::Value {
         let db = value.get("anarlog_db").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let prewarm = value.get("prewarm").and_then(|v| v.as_bool()).unwrap_or(false);
         let warm = if !db.is_empty() {
-            serde_json::json!({
-                "mode": "sqlite",
-                "target": db,
-                "query": WARM_QUERY_ANARLOG,
-            })
+            serde_json::json!({ "mode": "sqlite", "target": db, "query": WARM_QUERY_ANARLOG })
         } else if prewarm {
             serde_json::json!({ "mode": "process", "target": "Anarlog", "query": "" })
         } else {
