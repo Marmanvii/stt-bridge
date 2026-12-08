@@ -20,8 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/Marmanvii/stt-bridge/main/install.s
 
 It fetches the latest release, checks it against `sha256sums.txt`, installs to
 `/Applications` on macOS or `~/.local/bin` on Linux, and replaces a running copy.
-`--version v0.1.5` pins a release, `--launch` starts it afterwards, `--dest DIR`
-installs elsewhere.
+`--version v0.1.5` pins a release, `--dest DIR` installs elsewhere, and
+`| sh -s -- --launch` starts it once installed.
 
 Because the download goes through `curl` it carries no quarantine flag, which is
 what lets an ad-hoc signed bundle start without a Gatekeeper dialog. A file saved
