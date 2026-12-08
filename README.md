@@ -12,81 +12,39 @@ default). A warm mode can load them earlier.
 
 ## Install
 
-One line, either platform:
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Marmanvii/stt-bridge/main/install.sh | sh
 ```
 
-It fetches the latest release, checks it against `sha256sums.txt`, installs to
-`/Applications` on macOS or `~/.local/bin` on Linux, and replaces a running copy.
-`--version v0.1.5` pins a release, `--dest DIR` installs elsewhere, and
-`| sh -s -- --launch` starts it once installed.
+Puts `STT Bridge.app` in `/Applications` on macOS and `stt-bridge` in
+`~/.local/bin` on Linux. Append `-s -- --version v0.1.5 --launch` to pin a release
+or start it.
 
-Because the download goes through `curl` it carries no quarantine flag, which is
-what lets an ad-hoc signed bundle start without a Gatekeeper dialog. A file saved
-from a browser does carry one; see [If macOS blocks the app](#if-macos-blocks-the-app).
-
-macOS with Homebrew:
+Homebrew instead:
 
 ```bash
-brew trust marmanvii/tap                                  # one-time, Homebrew 7
+brew trust marmanvii/tap          # one-time, Homebrew 7
 brew install --cask marmanvii/tap/stt-bridge
-open "/Applications/STT-Bridge.app"
 ```
 
-Homebrew quarantines cask downloads, so this cask clears the flag itself. It is a
-third-party tap: `brew upgrade` works, but `brew install --cask stt-bridge` will
-not resolve until the app is signed with a Developer ID and notarised.
-
-Manual install, macOS:
-
-```bash
-curl -L -o stt-bridge.zip \
-  https://github.com/Marmanvii/stt-bridge/releases/latest/download/STT-Bridge-macos-arm64.zip
-ditto -x -k stt-bridge.zip /Applications
-open "/Applications/STT-Bridge.app"
-```
-
-Manual install, Linux x86_64:
-
-```bash
-curl -L -o stt-bridge.tar.gz \
-  https://github.com/Marmanvii/stt-bridge/releases/latest/download/stt-bridge-linux-x86_64.tar.gz
-mkdir -p ~/.local/bin && tar -xzf stt-bridge.tar.gz -C /tmp
-install /tmp/stt-bridge-*/stt-bridge ~/.local/bin/stt-bridge
-stt-bridge
-```
-
-Linux builds come from `ubuntu-24.04`. Inference uses `mlx[cpu]`, which the app
-installs on first run: same models, no Metal, so expect a few times slower than an
-M-series Mac.
-
-### If macOS blocks the app
-
-The bundle is signed ad-hoc rather than with a Developer ID, so Gatekeeper refuses
-quarantined copies. Control-click → Open no longer exists (removed in macOS 15),
-and `spctl --add` was removed in the same release. What still works:
+The bundle is ad-hoc signed, not notarised, so a download that did not come
+through `curl` needs its quarantine flag cleared once:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/STT-Bridge.app"
 ```
 
-Run it before the first launch and no dialog appears. If the app was already
-blocked, macOS caches that verdict for the path; the command clears it too.
-
-From source (either platform):
+From source:
 
 ```bash
 git clone https://github.com/Marmanvii/stt-bridge
 cd stt-bridge
-./scripts/make-app.sh        # macOS bundle; on Linux use cargo build --release
+./scripts/make-app.sh        # macOS bundle; on Linux cargo build --release
 ```
 
-Needs Rust stable (built with 1.100), [`uv`](https://docs.astral.sh/uv/) or
-`python3`, and Apple silicon for Metal. The first launch creates a virtualenv in
-`~/Library/Application Support/STTBridge/`, installs `mlx-audio`, and downloads
-the selected checkpoint. Later launches reuse both.
+Needs Rust stable, [`uv`](https://docs.astral.sh/uv/) or `python3`. The first
+launch creates a virtualenv in `~/Library/Application Support/STTBridge/`,
+installs `mlx-audio`, and downloads the selected checkpoint.
 
 ## Using it
 
@@ -218,7 +176,8 @@ right, so the smoke test also covers channel separation.
 ## Linux
 
 The UI is `eframe`/egui and the tray is `tray-icon` over StatusNotifier, so there
-is no GTK dependency. Linux builds are untested. There is no menu bar there:
+is no GTK dependency. Inference uses `mlx[cpu]`: same models, no Metal, a few times slower. Linux
+builds are untested. There is no menu bar there:
 clicking the icon opens the window, and Quit is in it. Build with
 `cargo build --release` after installing the libxkbcommon, libwayland and libx11
 development packages.
