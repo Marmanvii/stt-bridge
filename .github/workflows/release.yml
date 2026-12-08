@@ -32,7 +32,7 @@ jobs:
           mkdir -p out
           # ditto keeps the bundle layout and the ad-hoc signature intact
           ditto -c -k --keepParent "dist/STT Bridge.app" \
-            "out/STT-Bridge-${{ steps.version.outputs.value }}-macos-arm64.zip"
+            "out/STT-Bridge-macos-arm64.zip"
           shasum -a 256 out/*.zip > out/sha256-macos.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -60,8 +60,8 @@ jobs:
       - name: Package
         run: |
           version="${{ steps.version.outputs.value }}"
-          stage="out/stt-bridge-$version-linux-x86_64"
-          mkdir -p "$stage"
+          stage="stage/stt-bridge-$version-linux-x86_64"
+          mkdir -p "$stage" out
           cp target/release/stt-bridge "$stage/"
           cp README.md LICENSE "$stage/"
           cat > "$stage/INSTALL.txt" <<EOF
@@ -80,7 +80,7 @@ jobs:
           Exec=stt-bridge
           X-GNOME-Autostart-enabled=true
           EOF
-          tar -czf "out/stt-bridge-$version-linux-x86_64.tar.gz" -C out "stt-bridge-$version-linux-x86_64"
+          tar -czf "out/stt-bridge-linux-x86_64.tar.gz" -C stage "stt-bridge-$version-linux-x86_64"
           sha256sum out/*.tar.gz > out/sha256-linux.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -99,7 +99,8 @@ jobs:
       - name: Collect
         run: |
           mkdir -p out
-          find artifacts -type f -exec cp {} out/ \;
+          find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name 'sha256-*.txt' \) \
+            -exec cp {} out/ \;
           cat out/sha256-*.txt > out/sha256sums.txt
           rm -f out/sha256-macos.txt out/sha256-linux.txt
           ls -la out
