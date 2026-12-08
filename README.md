@@ -176,8 +176,9 @@ right, so the smoke test also covers channel separation.
 ## Linux
 
 The UI is `eframe`/egui and the tray is `tray-icon` over StatusNotifier, so there
-is no GTK dependency. Inference uses `mlx[cpu]`: same models, no Metal, a few times slower. Linux
-builds are untested. There is no menu bar there:
+is no GTK dependency. Inference runs on MLX's CPU backend (`mlx[cpu]`): the same checkpoints, no Metal,
+far slower. Linux builds are smoke-tested, not used for real meetings. There is no
+menu bar there:
 clicking the icon opens the window, and Quit is in it. Build with
 `cargo build --release` after installing the libxkbcommon, libwayland and libx11
 development packages.
