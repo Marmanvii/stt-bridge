@@ -214,6 +214,22 @@ impl App {
                         ui.label(egui::RichText::new(text).color(color).small());
                     });
                 });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Folder")
+                    .on_hover_text("Open the support folder")
+                    .clicked()
+                {
+                    open_path(&data_dir());
+                }
+                if ui
+                    .selectable_label(self.show_logs, "Logs")
+                    .on_hover_text("Show the bridge log")
+                    .clicked()
+                {
+                    self.show_logs = !self.show_logs;
+                }
+            });
         });
         if let Some(capabilities) = &self.status.capabilities {
             ui.label(
@@ -470,13 +486,6 @@ impl App {
             } else if ui.button("Start").clicked() {
                 self.sup.send(Cmd::Start(self.config.clone()));
             }
-            ui.separator();
-            if ui.selectable_label(self.show_logs, "Logs").clicked() {
-                self.show_logs = !self.show_logs;
-            }
-            if ui.button("Support folder").clicked() {
-                open_path(&data_dir());
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Quit").clicked() {
                     self.quit = true;
@@ -520,14 +529,10 @@ impl App {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.server_block(ui);
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.add_space(8.0);
-                        self.model_block(ui);
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.add_space(8.0);
+                        card(ui, |ui| self.server_block(ui));
+                        ui.add_space(10.0);
+                        card(ui, |ui| self.model_block(ui));
+                        ui.add_space(14.0);
                         self.behaviour_block(ui);
                         ui.add_space(8.0);
                     });
@@ -578,6 +583,18 @@ impl eframe::App for App {
 
         self.mark_dirty();
     }
+}
+
+fn card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui)
+        });
 }
 
 fn section_label(ui: &mut egui::Ui, text: &str) {
