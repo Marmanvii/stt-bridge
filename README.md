@@ -15,7 +15,18 @@ default). A warm mode can load them earlier.
 Prebuilt archives come from GitHub Actions. Each tagged release attaches a macOS
 bundle and a Linux tarball.
 
-macOS, Apple silicon:
+macOS, Apple silicon, with Homebrew:
+
+```bash
+brew trust marmanvii/tap                                  # one-time, Homebrew 7
+brew install --cask marmanvii/tap/stt-bridge
+open "/Applications/STT-Bridge.app"
+```
+
+The cask clears the quarantine flag itself, since the bundle is signed ad-hoc
+rather than notarised.
+
+macOS without Homebrew:
 
 ```bash
 curl -L -o stt-bridge.zip \
@@ -174,6 +185,8 @@ cargo test                 # config migration, validation, registry, model ids
 cargo clippy --all-targets -- -D warnings
 ./scripts/smoke.sh         # both APIs against a running bridge
 ```
+
+`scripts/update-tap.sh` refreshes the Homebrew cask from a published release.
 
 `.github/workflows/ci.yml` runs clippy and tests on Linux, then builds both
 targets. `.github/workflows/release.yml` publishes the archives on a `v*` tag:
