@@ -1,4 +1,4 @@
-use crate::config::{data_dir, normalize_model, Config, PRESETS};
+use crate::config::{data_dir, normalize_model, registry, Config, ModelEntry};
 use eframe::egui;
 use crate::supervisor::{self, Cmd, Status, Supervisor};
 use std::sync::mpsc::Receiver;
@@ -29,6 +29,7 @@ pub struct App {
     snapshot_image: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>,
     start_hidden: bool,
     form_error: Option<String>,
+    models: Vec<ModelEntry>,
 }
 
 impl App {
@@ -71,6 +72,7 @@ impl App {
             snapshot_image: Default::default(),
             start_hidden: std::env::var("STT_BRIDGE_TRAY_VISIBLE").is_err(),
             form_error: None,
+            models: registry(),
         }
     }
 
@@ -222,6 +224,13 @@ impl eframe::App for App {
                 });
             });
             ui.label(egui::RichText::new(line).color(color).small());
+            if let Some(capabilities) = &self.status.capabilities {
+                ui.label(
+                    egui::RichText::new(format!("detected: {capabilities}"))
+                        .small()
+                        .weak(),
+                );
+            }
             ui.add_space(10.0);
 
             ui.group(|ui| {
@@ -262,18 +271,29 @@ impl eframe::App for App {
 
             ui.add_space(12.0);
             ui.label(egui::RichText::new("Model").strong());
-            egui::ComboBox::from_id_salt("preset")
+            let selected = self
+                .models
+                .iter()
+                .find(|entry| entry.id == self.draft.model)
+                .map(|entry| format!("{} — {}", entry.label, entry.size))
+                .unwrap_or_else(|| "Custom".to_string());
+            egui::ComboBox::from_id_salt("registry")
                 .width(ui.available_width() - 8.0)
-                .selected_text(
-                    PRESETS
-                        .iter()
-                        .find(|(_, id)| *id == self.draft.model)
-                        .map(|(label, _)| *label)
-                        .unwrap_or("Custom"),
-                )
+                .selected_text(selected)
                 .show_ui(ui, |ui| {
-                    for (label, id) in PRESETS {
-                        ui.selectable_value(&mut self.draft.model, id.to_string(), *label);
+                    let mut family = String::new();
+                    for entry in &self.models {
+                        if entry.family != family {
+                            family = entry.family.clone();
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(&family).small().weak());
+                        }
+                        let label = if entry.size.is_empty() {
+                            entry.label.clone()
+                        } else {
+                            format!("{} — {}", entry.label, entry.size)
+                        };
+                        ui.selectable_value(&mut self.draft.model, entry.id.clone(), label);
                     }
                 });
             ui.add_space(4.0);
@@ -282,11 +302,24 @@ impl eframe::App for App {
                     .hint_text("repo id, huggingface.co link, or local path")
                     .desired_width(f32::INFINITY),
             );
-            ui.label(
-                egui::RichText::new("Any mlx-audio compatible checkpoint works.")
+            if let Some(entry) = self.models.iter().find(|entry| entry.id == self.draft.model) {
+                if !entry.tags.is_empty() {
+                    ui.label(
+                        egui::RichText::new(entry.tags.join(" · ")).small().weak(),
+                    );
+                }
+                if !entry.note.is_empty() {
+                    ui.label(egui::RichText::new(&entry.note).small().weak());
+                }
+            } else {
+                ui.label(
+                    egui::RichText::new(
+                        "Unlisted checkpoint: accepted, capabilities are probed when it loads.",
+                    )
                     .small()
                     .weak(),
-            );
+                );
+            }
 
             ui.add_space(10.0);
             ui.collapsing("Advanced", |ui| {

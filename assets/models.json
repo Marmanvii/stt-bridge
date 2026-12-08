@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "CohereLabs/cohere-transcribe-2.0",
+      "label": "Cohere Transcribe 2.0",
+      "family": "Cohere",
+      "size": "2.1B",
+      "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
+      "tags": ["word timings", "verbatim/clean", "code-switching"],
+      "note": "Best accuracy per benchmark on multilingual meeting audio."
+    },
+    {
+      "id": "CohereLabs/cohere-transcribe-2.0-nano",
+      "label": "Cohere Transcribe 2.0 Nano",
+      "family": "Cohere",
+      "size": "450M",
+      "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
+      "tags": ["word timings", "verbatim/clean", "fast"],
+      "note": "Roughly 4x faster than the 2.1B, at the cost of insertions on hard audio."
+    },
+    {
+      "id": "mlx-community/Qwen3-ASR-1.7B-8bit",
+      "label": "Qwen3-ASR 1.7B",
+      "family": "Qwen",
+      "size": "1.7B 8-bit",
+      "languages": ["zh", "en", "de", "es", "fr", "it", "pt", "ru", "ko", "ja", "yue"],
+      "tags": ["hotwords", "multilingual"],
+      "note": "Supports vocabulary biasing through hotwords."
+    },
+    {
+      "id": "mlx-community/Qwen3-ASR-0.6B-8bit",
+      "label": "Qwen3-ASR 0.6B",
+      "family": "Qwen",
+      "size": "0.6B 8-bit",
+      "languages": ["zh", "en", "de", "es", "fr", "it", "pt", "ru", "ko", "ja", "yue"],
+      "tags": ["hotwords", "fast"],
+      "note": "Smaller Qwen3-ASR; good when memory is tight."
+    },
+    {
+      "id": "mlx-community/parakeet-tdt-0.6b-v3",
+      "label": "Parakeet TDT 0.6B v3",
+      "family": "NVIDIA",
+      "size": "0.6B",
+      "languages": ["bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"],
+      "tags": ["fast", "european"],
+      "note": "Automatic language detection, no word timings."
+    },
+    {
+      "id": "mlx-community/whisper-large-v3-turbo-asr-fp16",
+      "label": "Whisper Large v3 Turbo",
+      "family": "OpenAI",
+      "size": "809M",
+      "languages": ["multilingual"],
+      "tags": ["segment timings", "robust"],
+      "note": "Wide language coverage; slower than the others on Apple silicon."
+    }
+  ]
+}

@@ -23,6 +23,7 @@ pub struct Status {
     pub idle_secs: Option<f64>,
     pub phase: String,
     pub error: Option<String>,
+    pub capabilities: Option<String>,
     pub log: Vec<String>,
 }
 
@@ -253,6 +254,7 @@ impl Worker {
             status.running = false;
             status.loaded = false;
             status.idle_secs = None;
+            status.capabilities = None;
         });
         self.set_phase("Stopped");
     }
@@ -293,10 +295,19 @@ impl Worker {
                 if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
                     let loaded = json["loaded"].as_bool().unwrap_or(false);
                     let idle = json["idle_secs"].as_f64();
+                    let capabilities = json["capabilities"].as_object().map(|caps| {
+                        ["language", "transcript_mode", "word_timestamps", "hotwords"]
+                            .iter()
+                            .filter(|key| caps.get(**key).and_then(|v| v.as_bool()).unwrap_or(false))
+                            .map(|key| key.replace('_', " "))
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    });
                     self.mutate(|status| {
                         status.running = true;
                         status.loaded = loaded;
                         status.idle_secs = idle;
+                        status.capabilities = capabilities.filter(|caps| !caps.is_empty());
                         status.error = None;
                         status.phase = if loaded {
                             "Running — model in memory".to_string()

@@ -602,6 +602,13 @@ def health():
             "loaded": _model is not None,
             "idle_secs": round(time.time() - _last_activity, 1) if _last_activity else None,
             "idle_unload_secs": IDLE_SECS,
+            "apis": [
+                name
+                for name, enabled in (("deepgram", API_DEEPGRAM), ("openai", API_OPENAI))
+                if enabled
+            ],
+            "warm": WARM_MODE,
+            "capabilities": _capabilities if _model is not None else None,
         }
 
 

@@ -1,14 +1,48 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Used when no model registry is available yet; `models.json` supersedes it.
-pub const PRESETS: &[(&str, &str)] = &[
-    ("Cohere Transcribe 2.0 — 2.1B (best accuracy)", "CohereLabs/cohere-transcribe-2.0"),
-    ("Cohere Transcribe 2.0 Nano — 450M (fast)", "CohereLabs/cohere-transcribe-2.0-nano"),
-    ("Qwen3-ASR — 1.7B (MLX 8-bit)", "mlx-community/Qwen3-ASR-1.7B-8bit"),
-    ("Parakeet TDT 0.6B v3 (25 EU languages)", "mlx-community/parakeet-tdt-0.6b-v3"),
-    ("Whisper Large v3 Turbo", "mlx-community/whisper-large-v3-turbo-asr-fp16"),
-];
+const BUNDLED_REGISTRY: &str = include_str!("../assets/models.json");
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelEntry {
+    pub id: String,
+    pub label: String,
+    pub family: String,
+    pub size: String,
+    pub languages: Vec<String>,
+    pub tags: Vec<String>,
+    pub note: String,
+}
+
+#[derive(Deserialize)]
+struct Registry {
+    models: Vec<ModelEntry>,
+}
+
+/// Bundled registry, extended (and overridable per id) by
+/// `<support dir>/models.json`.
+pub fn registry() -> Vec<ModelEntry> {
+    let mut entries: Vec<ModelEntry> = serde_json::from_str::<Registry>(BUNDLED_REGISTRY)
+        .map(|registry| registry.models)
+        .unwrap_or_default();
+
+    let user_path = data_dir().join("models.json");
+    if let Ok(raw) = std::fs::read_to_string(&user_path) {
+        match serde_json::from_str::<Registry>(&raw) {
+            Ok(user) => {
+                for entry in user.models {
+                    match entries.iter_mut().find(|existing| existing.id == entry.id) {
+                        Some(existing) => *existing = entry,
+                        None => entries.push(entry),
+                    }
+                }
+            }
+            Err(err) => eprintln!("models.json ignored ({err})"),
+        }
+    }
+    entries
+}
 
 pub const WARM_QUERY_ANARLOG: &str = "SELECT 1 FROM sessions WHERE deleted_at IS NULL \
      AND kind='meeting' AND started_at <> '' AND ended_at = ''";
