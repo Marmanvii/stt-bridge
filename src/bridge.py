@@ -130,6 +130,7 @@ def probe_capabilities(model) -> dict:
 
 
 _capabilities: dict | None = None
+_device: str | None = None
 
 
 def capabilities(model) -> dict:
@@ -205,6 +206,18 @@ class Transcription:
 
 # --- engine ---------------------------------------------------------------
 
+def device_name() -> str:
+    global _device
+    if _device is None:
+        try:
+            import mlx.core as mx
+
+            _device = str(mx.default_device())
+        except Exception:
+            _device = "unknown"
+    return _device
+
+
 def load_model():
     global _model, _last_activity
     if _model is not None:
@@ -217,8 +230,9 @@ def load_model():
     _last_activity = time.time()
     caps = capabilities(_model)
     log.info(
-        "loaded %s in %.1fs (language=%s transcript_mode=%s word_timestamps=%s hotwords=%s)",
+        "loaded %s on %s in %.1fs (language=%s transcript_mode=%s word_timestamps=%s hotwords=%s)",
         MODEL,
+        device_name(),
         time.perf_counter() - started,
         caps["language"],
         caps["transcript_mode"],
@@ -635,6 +649,7 @@ def health():
                 if enabled
             ],
             "warm": WARM_MODE,
+            "device": device_name(),
             "capabilities": _capabilities if _model is not None else None,
         }
 

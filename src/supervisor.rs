@@ -14,10 +14,68 @@ const DEPS: &[&str] = &[
     "python-multipart",
 ];
 /// MLX ships Linux wheels for CUDA and CPU; macOS wheels are Metal-only.
+fn platform_deps() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(extra) = std::env::var("STT_BRIDGE_MLX")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            return vec![extra];
+        }
+        if let Some(extra) = cuda_extra() {
+            return vec![extra.to_string()];
+        }
+        vec!["mlx[cpu]".to_string()]
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Driver and compute capability from `nvidia-smi`, e.g. "550.107.02, 8.6".
 #[cfg(target_os = "linux")]
-const PLATFORM_DEPS: &[&str] = &["mlx[cpu]"];
-#[cfg(not(target_os = "linux"))]
-const PLATFORM_DEPS: &[&str] = &[];
+fn cuda_extra() -> Option<&'static str> {
+    let probe = |query: &str| {
+        Command::new("nvidia-smi")
+            .args(["--query-gpu", query, "--format=csv,noheader"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .next()
+                    .map(str::to_string)
+            })
+    };
+    // compute_cap is missing on drivers that predate the field.
+    probe("driver_version,compute_cap")
+        .or_else(|| probe("driver_version"))
+        .and_then(|line| choose_mlx_extra(&line))
+}
+
+/// MLX needs driver 550.54.14 and SM 7.5 for CUDA 12, driver 580 for CUDA 13.
+#[cfg(any(target_os = "linux", test))]
+fn choose_mlx_extra(line: &str) -> Option<&'static str> {
+    let mut fields = line.split(',').map(str::trim);
+    let mut driver = fields.next()?.split('.');
+    let major: u32 = driver.next()?.parse().ok()?;
+    let minor: u32 = driver.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    if let Some(sm) = fields.next().and_then(|sm| sm.parse::<f32>().ok()) {
+        if sm < 7.5 {
+            return None;
+        }
+    }
+    if major >= 580 {
+        return Some("mlx[cuda13]");
+    }
+    if major > 550 || (major == 550 && minor >= 54) {
+        return Some("mlx[cuda12]");
+    }
+    None
+}
 
 pub enum Cmd {
     Start(Config),
@@ -365,8 +423,23 @@ impl Worker {
         std::fs::write(&bridge, include_str!("bridge.py"))?;
 
         let python = venv_python();
-        if python.exists() && self.deps_ok(&python) {
+        let deps = platform_deps();
+        let marker = dir.join("mlx-backend");
+        let recorded = std::fs::read_to_string(&marker).unwrap_or_default();
+        let backend_changed = recorded.trim() != deps.join(" ");
+
+        if python.exists() && self.deps_ok(&python) && !backend_changed {
             return Ok(());
+        }
+
+        if python.exists() && backend_changed {
+            self.push_log(format!("python backend changed to {}", deps.join(" ")));
+            let _ = self.run_setup(
+                Command::new("uv")
+                    .args(["pip", "uninstall", "--python"])
+                    .arg(&python)
+                    .args(["mlx-cpu", "mlx-cuda-12", "mlx-cuda-13"]),
+            );
         }
 
         self.push_log("setting up Python environment (first run only)".to_string());
@@ -388,12 +461,15 @@ impl Worker {
         }
 
         self.set_phase("Installing mlx-audio (a few minutes)…");
+        if !deps.is_empty() {
+            self.push_log(format!("python backend: {}", deps.join(" ")));
+        }
         let uv_install = self.run_setup(
             Command::new("uv")
                 .args(["pip", "install", "--python"])
                 .arg(&python)
                 .args(DEPS)
-                .args(PLATFORM_DEPS),
+                .args(&deps),
         );
         if uv_install.is_err() {
             if self.abort.load(Ordering::Relaxed) {
@@ -403,9 +479,10 @@ impl Worker {
                 Command::new(venv.join("bin/pip"))
                     .arg("install")
                     .args(DEPS)
-                    .args(PLATFORM_DEPS),
+                    .args(&deps),
             )?;
         }
+        std::fs::write(&marker, deps.join(" ")).ok();
 
         self.set_phase("Downloading model…");
         self.push_log(format!("pre-downloading {}", config.model));
@@ -457,4 +534,29 @@ pub fn ensure_bridge_script() -> anyhow::Result<PathBuf> {
     let path = dir.join("bridge.py");
     std::fs::write(&path, include_str!("bridge.py"))?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_mlx_extra;
+
+    #[test]
+    fn picks_the_cuda_backend_the_driver_supports() {
+        assert_eq!(choose_mlx_extra("550.107.02, 8.6"), Some("mlx[cuda12]"));
+        assert_eq!(choose_mlx_extra("580.65.06, 9.0"), Some("mlx[cuda13]"));
+        assert_eq!(choose_mlx_extra("550.54.14, 7.5"), Some("mlx[cuda12]"));
+    }
+
+    #[test]
+    fn refuses_drivers_and_gpus_below_the_floor() {
+        assert_eq!(choose_mlx_extra("550.40.07, 8.0"), None);
+        assert_eq!(choose_mlx_extra("470.82.01, 8.0"), None);
+        assert_eq!(choose_mlx_extra("550.107.02, 7.0"), None);
+        assert_eq!(choose_mlx_extra("nonsense"), None);
+    }
+
+    #[test]
+    fn accepts_a_driver_line_without_a_compute_capability() {
+        assert_eq!(choose_mlx_extra("555.42.02"), Some("mlx[cuda12]"));
+    }
 }

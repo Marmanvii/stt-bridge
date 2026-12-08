@@ -176,8 +176,13 @@ right, so the smoke test also covers channel separation.
 ## Linux
 
 The UI is `eframe`/egui and the tray is `tray-icon` over StatusNotifier, so there
-is no GTK dependency. Inference runs on MLX's CPU backend (`mlx[cpu]`): the same checkpoints, no Metal,
-far slower. Linux builds are smoke-tested, not used for real meetings. There is no
+is no GTK dependency. Inference uses MLX's CUDA backend (`mlx[cuda12]`, `mlx[cuda13]` on driver 580+) when
+`nvidia-smi` reports a supported GPU: SM 7.5 or newer and driver 550.54.14 or newer.
+Without one it falls back to `mlx[cpu]`, which is several times slower. `GET /health`
+reports the device in use. `STT_BRIDGE_MLX` overrides the choice, for example
+`STT_BRIDGE_MLX='mlx[cuda12]'`.
+
+Linux builds are smoke-tested, not used for real meetings. There is no
 menu bar there:
 clicking the icon opens the window, and Quit is in it. Build with
 `cargo build --release` after installing the libxkbcommon, libwayland and libx11
