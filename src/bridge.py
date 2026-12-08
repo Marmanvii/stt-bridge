@@ -566,8 +566,9 @@ def deepgram_payload(transcription: Transcription, raw: bytes) -> dict:
 
 def openai_payload(transcription: Transcription, response_format: str):
     channel = transcription.channels[0] if transcription.channels else Channel("", "auto")
+    headers = {"x-stt-bridge-notes": "; ".join(transcription.notes)} if transcription.notes else {}
     if response_format == "text":
-        return PlainTextResponse(channel.transcript)
+        return PlainTextResponse(channel.transcript, headers=headers)
 
     segments = [
         {
@@ -583,7 +584,7 @@ def openai_payload(transcription: Transcription, response_format: str):
         for index, segment in enumerate(channel.segments)
     ]
     if response_format in ("", "json") and not segments:
-        return JSONResponse({"text": channel.transcript})
+        return JSONResponse({"text": channel.transcript}, headers=headers)
     return JSONResponse(
         {
             "task": "transcribe",
@@ -594,7 +595,8 @@ def openai_payload(transcription: Transcription, response_format: str):
                 {"word": word.text, "start": word.start, "end": word.end}
                 for word in channel.words
             ],
-        }
+        },
+        headers=headers,
     )
 
 
@@ -673,6 +675,18 @@ async def run(request: Request, paths: list[str], language: str, mode: str, hotw
                 pass
 
 
+def hotwords_from(values) -> list[str]:
+    words: list[str] = []
+    for value in values:
+        if not value:
+            continue
+        for token in str(value).replace("\n", ",").split(","):
+            token = token.strip()
+            if token and token not in words:
+                words.append(token)
+    return words[:200]
+
+
 @app.post("/v1/listen")
 @app.post("/listen")
 async def deepgram_listen(request: Request):
@@ -741,17 +755,18 @@ async def deepgram_listen(request: Request):
             pass
 
     try:
-        transcription = await run(request, paths, language, mode)
+        hotwords = hotwords_from(
+            [params.get("hotwords"), params.get("keywords"), params.get("keyterm")]
+        )
+        transcription = await run(request, paths, language, mode, hotwords)
     except Exception as exc:
         log.exception("listen failed")
         return JSONResponse(
             {"err_code": "transcription_failed", "err_msg": str(exc)}, status_code=500
         )
 
-    return JSONResponse(
-        deepgram_payload(transcription, raw),
-        headers={"x-stt-bridge-notes": "; ".join(transcription.notes)},
-    )
+    headers = {"x-stt-bridge-notes": "; ".join(transcription.notes)} if transcription.notes else {}
+    return JSONResponse(deepgram_payload(transcription, raw), headers=headers)
 
 
 @app.post("/v1/audio/transcriptions")
@@ -792,7 +807,8 @@ async def openai_transcriptions(request: Request):
         log.info("openai input had %d channels; using the first", len(paths))
 
     try:
-        transcription = await run(request, [paths[0]], language, mode)
+        hotwords = hotwords_from([form.get("hotwords"), form.get("prompt")])
+        transcription = await run(request, [paths[0]], language, mode, hotwords)
     except Exception as exc:
         log.exception("transcription failed")
         return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
