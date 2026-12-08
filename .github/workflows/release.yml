@@ -33,7 +33,7 @@ jobs:
           # ditto keeps the bundle layout and the ad-hoc signature intact
           ditto -c -k --keepParent "dist/STT Bridge.app" \
             "out/STT-Bridge-macos-arm64.zip"
-          shasum -a 256 out/*.zip > out/sha256-macos.txt
+          (cd out && shasum -a 256 *.zip) > out/sha256-macos.txt
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -81,7 +81,7 @@ jobs:
           X-GNOME-Autostart-enabled=true
           EOF
           tar -czf "out/stt-bridge-linux-x86_64.tar.gz" -C stage "stt-bridge-$version-linux-x86_64"
-          sha256sum out/*.tar.gz > out/sha256-linux.txt
+          (cd out && sha256sum *.tar.gz) > out/sha256-linux.txt
       - uses: actions/upload-artifact@v4
         with:
           name: linux
