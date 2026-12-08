@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Local STT bridge: OpenAI + Deepgram compatible HTTP endpoints for MLX ASR models.
+"""Local STT bridge: serves any MLX speech model over Deepgram- and
+OpenAI-compatible HTTP APIs. Managed by the stt-bridge Rust app, but runs
+standalone too:
 
-Managed by the stt-bridge Rust app; can also run standalone:
+    STT_BRIDGE_MODEL=CohereLabs/cohere-transcribe-2.0 python bridge.py
 
-    STT_BRIDGE_MODEL=CohereLabs/cohere-transcribe-2.0 STT_BRIDGE_PORT=8477 \
-        .venv/bin/python bridge.py
-
-Configuration comes from the environment only, so the Rust supervisor is the
-single source of truth. Weights are loaded on the first request and released
-again after STT_BRIDGE_IDLE_SECS without activity.
+Sections: configuration, capabilities, engine, routes.
 """
 
 from __future__ import annotations
@@ -22,6 +19,7 @@ import logging
 import os
 import socket
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -30,7 +28,7 @@ import urllib.request
 import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -38,14 +36,23 @@ import uvicorn
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+# --- configuration ---------------------------------------------------------
+
 MODEL = os.environ.get("STT_BRIDGE_MODEL", "CohereLabs/cohere-transcribe-2.0")
 HOST = os.environ.get("STT_BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("STT_BRIDGE_PORT", "8477"))
 IDLE_SECS = float(os.environ.get("STT_BRIDGE_IDLE_SECS", "300"))
-PREWARM = os.environ.get("STT_BRIDGE_PREWARM", "0") not in ("0", "false", "no", "")
 MODE_DEFAULT = os.environ.get("STT_BRIDGE_TRANSCRIPT_MODE", "clean").lower()
-FORCE_LANGUAGE = os.environ.get("STT_BRIDGE_FORCE_LANGUAGE", "").strip()
-DB_PATH = os.environ.get("STT_BRIDGE_DB", "").strip()
+FORCE_LANGUAGE = os.environ.get("STT_BRIDGE_LANGUAGE", "").strip()
+API_DEEPGRAM = os.environ.get("STT_BRIDGE_API_DEEPGRAM", "1") not in ("0", "false", "no", "")
+API_OPENAI = os.environ.get("STT_BRIDGE_API_OPENAI", "1") not in ("0", "false", "no", "")
+WARM_MODE = os.environ.get("STT_BRIDGE_WARM_MODE", "none").strip().lower()
+WARM_TARGET = os.environ.get("STT_BRIDGE_WARM_TARGET", "").strip()
+WARM_QUERY = os.environ.get("STT_BRIDGE_WARM_QUERY", "").strip()
+
+MAX_BODY = 512 * 1024 * 1024
+PREWARM_RETRY_SECS = 60
+TMP_PREFIX = "stt-bridge-"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,10 +60,12 @@ logging.basicConfig(
     stream=os.sys.stdout,
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
-log = logging.getLogger("bridge")
+log = logging.getLogger("stt-bridge")
 
-SUPPORTED = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
-ALIASES = {
+SUPPORTED_LANGUAGES = {
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+}
+LANGUAGE_ALIASES = {
     "english": "en", "spanish": "es", "castilian": "es", "german": "de", "french": "fr",
     "italian": "it", "portuguese": "pt", "dutch": "nl", "polish": "pl", "greek": "el",
     "arabic": "ar", "japanese": "ja", "korean": "ko", "vietnamese": "vi", "chinese": "zh",
@@ -65,18 +74,17 @@ ALIASES = {
     "gre": "el", "ara": "ar", "jpn": "ja", "kor": "ko", "vie": "vi", "zho": "zh", "chi": "zh",
 }
 
-MAX_BODY = 512 * 1024 * 1024
-PREWARM_RETRY_SECS = 60
-TMP_PREFIX = "stt-bridge-"
-
 _model = None
 _last_activity = 0.0
 _inflight = 0
 _lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
 
+# --- capabilities ----------------------------------------------------------
+
 
 def norm_language(value) -> str:
+    """Return an ISO-639-1 code, or "auto"."""
     if FORCE_LANGUAGE:
         value = FORCE_LANGUAGE
     if not value:
@@ -85,12 +93,81 @@ def norm_language(value) -> str:
     if raw in ("", "auto", "unknown", "none", "multi"):
         return "auto"
     for part in (raw, raw.replace("_", "-").split("-")[0]):
-        if part in SUPPORTED:
+        if part in SUPPORTED_LANGUAGES:
             return part
-        if part in ALIASES:
-            return ALIASES[part]
+        if part in LANGUAGE_ALIASES:
+            return LANGUAGE_ALIASES[part]
     return "auto"
 
+
+def probe_capabilities(model) -> dict:
+    """Which generate() knobs this checkpoint actually honours.
+
+    Only explicit parameters count: several models accept **kwargs and would
+    silently ignore anything we passed.
+    """
+    import inspect
+
+    try:
+        signature = inspect.signature(model.generate)
+        params = {
+            name
+            for name, param in signature.parameters.items()
+            if param.kind in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY)
+            and name not in ("self", "audio")
+        }
+    except (TypeError, ValueError):
+        params = set()
+    return {
+        "params": sorted(params),
+        "language": "language" in params,
+        "transcript_mode": "transcript_mode" in params,
+        "word_timestamps": "word_timestamps" in params,
+        "hotwords": "hotwords" in params,
+        "segments": True,
+    }
+
+
+_capabilities: dict | None = None
+
+
+def capabilities(model) -> dict:
+    global _capabilities
+    if _capabilities is None:
+        _capabilities = probe_capabilities(model)
+    return _capabilities
+
+
+def build_generate_kwargs(caps: dict, language: str, mode: str, hotwords: list[str]) -> tuple[dict, list[str]]:
+    """Translate a normalised request into this checkpoint's parameters."""
+    kwargs: dict = {}
+    notes: list[str] = []
+
+    if caps["language"] and language != "auto":
+        kwargs["language"] = language
+    elif language != "auto":
+        notes.append(f"language {language} ignored; model detects it")
+
+    if mode != MODE_DEFAULT or caps["transcript_mode"]:
+        if caps["transcript_mode"]:
+            kwargs["transcript_mode"] = mode
+        elif mode == "verbatim":
+            notes.append("verbatim requested; model has no transcript_mode (fillers kept)")
+
+    if caps["word_timestamps"]:
+        kwargs["word_timestamps"] = True
+    else:
+        notes.append("model has no native word timestamps")
+
+    if hotwords and caps["hotwords"]:
+        kwargs["hotwords"] = hotwords
+    elif hotwords:
+        notes.append("hotwords ignored; model has no vocabulary bias")
+
+    return kwargs, notes
+
+
+# --- engine ---------------------------------------------------------------
 
 def load_model():
     global _model, _last_activity
@@ -102,7 +179,16 @@ def load_model():
 
     _model = load(MODEL)
     _last_activity = time.time()
-    log.info("loaded %s in %.1fs", MODEL, time.perf_counter() - started)
+    caps = capabilities(_model)
+    log.info(
+        "loaded %s in %.1fs (language=%s transcript_mode=%s word_timestamps=%s hotwords=%s)",
+        MODEL,
+        time.perf_counter() - started,
+        caps["language"],
+        caps["transcript_mode"],
+        caps["word_timestamps"],
+        caps["hotwords"],
+    )
     return _model
 
 
@@ -119,17 +205,22 @@ def free_model(reason: str) -> None:
     log.info("released weights (%s)", reason)
 
 
-def transcribe(path: str, language: str, mode: str):
+def transcribe(path: str, language: str, mode: str, hotwords: list[str] | None = None):
     model = load_model()
+    caps = capabilities(model)
+    kwargs, notes = build_generate_kwargs(caps, language, mode, hotwords or [])
     started = time.perf_counter()
-    result = model.generate(
-        path, language=language, transcript_mode=mode, word_timestamps=True
-    )
+    result = model.generate(path, **kwargs)
     log.info(
-        "transcribed %s in %.1fs (lang=%s mode=%s)",
-        Path(path).name, time.perf_counter() - started, language, mode,
+        "transcribed %s in %.1fs (lang=%s mode=%s kwargs=%s%s)",
+        Path(path).name,
+        time.perf_counter() - started,
+        language,
+        mode,
+        ",".join(sorted(kwargs)) or "-",
+        f" | {'; '.join(notes)}" if notes else "",
     )
-    return result
+    return result, notes
 
 
 def words_of(result) -> list[dict]:
@@ -209,37 +300,54 @@ def split_channels(path: str) -> list[str]:
     return paths
 
 
-def recording_active() -> bool:
-    if not PREWARM or not DB_PATH:
-        return False
-    db = Path(os.path.expanduser(DB_PATH))
-    if not db.exists():
-        return False
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%S")
-    try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
-        try:
-            row = con.execute(
-                "SELECT 1 FROM sessions WHERE deleted_at IS NULL AND kind='meeting'"
-                " AND started_at <> '' AND ended_at = '' AND started_at > ? LIMIT 1",
-                (cutoff,),
-            ).fetchone()
-        finally:
-            con.close()
-        return row is not None
-    except Exception as exc:
-        log.debug("recording probe failed: %s", exc)
-        return False
-
-
 def parent_guard() -> None:
-    """Exit if the supervising app disappears (covers SIGKILL of the parent)."""
+    """Exit if the supervising app disappears."""
     original = os.getppid()
     while True:
         time.sleep(3)
         if os.getppid() != original:
             log.warning("parent process exited — shutting down")
             os._exit(0)
+
+
+def _process_running(names: str) -> bool:
+    wanted = [n.strip().lower() for n in names.split(",") if n.strip()]
+    if not wanted:
+        return False
+    try:
+        listing = subprocess.run(
+            ["ps", "-Ao", "comm="], capture_output=True, text=True, timeout=3
+        ).stdout
+    except Exception:
+        return False
+    return any(name in line.lower() for line in listing.splitlines() for name in wanted)
+
+
+def _sqlite_active(path: str, query: str) -> bool:
+    db = Path(os.path.expanduser(path))
+    if not db.exists():
+        return False
+    if not query.strip():
+        stamped = [db, Path(f"{db}-wal")]
+        newest = max((p.stat().st_mtime for p in stamped if p.exists()), default=0.0)
+        return time.time() - newest < 15
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
+        try:
+            return con.execute(query).fetchone() is not None
+        finally:
+            con.close()
+    except Exception as exc:
+        log.debug("warm query failed: %s", exc)
+        return False
+
+
+def warm_active() -> bool:
+    if WARM_MODE == "process":
+        return _process_running(WARM_TARGET)
+    if WARM_MODE == "sqlite":
+        return _sqlite_active(WARM_TARGET, WARM_QUERY)
+    return False
 
 
 _prewarm_failed_at = 0.0
@@ -259,7 +367,7 @@ def monitor() -> None:
     while True:
         time.sleep(5)
         try:
-            if recording_active():
+            if warm_active():
                 with _lock:
                     _last_activity = time.time()
                 if _model is None and time.time() - _prewarm_failed_at > PREWARM_RETRY_SECS:
@@ -280,8 +388,9 @@ async def lifespan(app: FastAPI):
     app.state.loop = asyncio.get_running_loop()
     sweep_temp()
     log.info(
-        "bridge on http://%s:%s model=%s idle=%ss prewarm=%s",
-        HOST, PORT, MODEL, IDLE_SECS, PREWARM,
+        "bridge on http://%s:%s model=%s idle=%ss warm=%s apis=%s",
+        HOST, PORT, MODEL, IDLE_SECS, WARM_MODE,
+        ",".join(n for n, on in (("deepgram", API_DEEPGRAM), ("openai", API_OPENAI)) if on),
     )
     threading.Thread(target=monitor, name="idle-monitor", daemon=True).start()
     threading.Thread(target=parent_guard, name="parent-guard", daemon=True).start()
@@ -324,7 +433,7 @@ def models():
     return {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
 
 
-async def run(request: Request, paths: list[str], language: str, mode: str):
+async def run(request: Request, paths: list[str], language: str, mode: str, hotwords=None):
     global _inflight, _last_activity
     with _lock:
         _inflight += 1
@@ -332,7 +441,7 @@ async def run(request: Request, paths: list[str], language: str, mode: str):
     try:
         loop = request.app.state.loop
         return [
-            await loop.run_in_executor(_executor, transcribe, path, language, mode)
+            await loop.run_in_executor(_executor, transcribe, path, language, mode, hotwords)
             for path in paths
         ]
     finally:
@@ -421,7 +530,7 @@ async def deepgram_listen(request: Request):
 
     channels = []
     duration = 0.0
-    for result in results:
+    for result, _notes in results:
         words = words_of(result)
         duration = max(duration, max((w["end"] for w in words), default=0.0))
         channels.append(
@@ -484,7 +593,7 @@ async def openai_transcriptions(request: Request):
         log.exception("transcription failed")
         return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
 
-    result = results[0]
+    result, _notes = results[0]
     text = getattr(result, "text", "") or ""
     if response_format == "text":
         return PlainTextResponse(text)

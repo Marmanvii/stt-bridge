@@ -195,9 +195,12 @@ impl Worker {
             .env("STT_BRIDGE_PORT", config.port.to_string())
             .env("STT_BRIDGE_IDLE_SECS", config.idle_secs.to_string())
             .env("STT_BRIDGE_TRANSCRIPT_MODE", &config.transcript_mode)
-            .env("STT_BRIDGE_PREWARM", if config.prewarm { "1" } else { "0" })
-            .env("STT_BRIDGE_FORCE_LANGUAGE", &config.force_language)
-            .env("STT_BRIDGE_DB", &config.anarlog_db)
+            .env("STT_BRIDGE_LANGUAGE", &config.language)
+            .env("STT_BRIDGE_API_DEEPGRAM", flag(config.api.deepgram))
+            .env("STT_BRIDGE_API_OPENAI", flag(config.api.openai))
+            .env("STT_BRIDGE_WARM_MODE", &config.warm.mode)
+            .env("STT_BRIDGE_WARM_TARGET", &config.warm.target)
+            .env("STT_BRIDGE_WARM_QUERY", &config.warm.query)
             .env("PYTHONUNBUFFERED", "1")
             .env("HF_HUB_DISABLE_TELEMETRY", "1")
             .env("TOKENIZERS_PARALLELISM", "false")
@@ -376,6 +379,10 @@ impl Worker {
             .map(|s| s.success())
             .unwrap_or(false)
     }
+}
+
+fn flag(enabled: bool) -> &'static str {
+    if enabled { "1" } else { "0" }
 }
 
 pub fn venv_python() -> PathBuf {

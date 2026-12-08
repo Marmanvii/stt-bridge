@@ -76,12 +76,8 @@ impl App {
 
     fn apply(&mut self) {
         self.draft.model = normalize_model(&self.draft.model);
-        if self.draft.model.is_empty() {
-            self.form_error = Some("Model is required".to_string());
-            return;
-        }
-        if !(1024..=65535).contains(&self.draft.port) {
-            self.form_error = Some("Port must be between 1024 and 65535".to_string());
+        if let Err(error) = self.draft.validate() {
+            self.form_error = Some(error);
             return;
         }
         self.form_error = None;
@@ -98,9 +94,12 @@ impl App {
             || self.draft.port != self.config.port
             || self.draft.idle_secs != self.config.idle_secs
             || self.draft.transcript_mode != self.config.transcript_mode
-            || self.draft.prewarm != self.config.prewarm
-            || self.draft.anarlog_db != self.config.anarlog_db
-            || self.draft.force_language != self.config.force_language
+            || self.draft.language != self.config.language
+            || self.draft.api.deepgram != self.config.api.deepgram
+            || self.draft.api.openai != self.config.api.openai
+            || self.draft.warm.mode != self.config.warm.mode
+            || self.draft.warm.target != self.config.warm.target
+            || self.draft.warm.query != self.config.warm.query
             || self.draft.start_on_launch != self.config.start_on_launch;
     }
 
@@ -226,7 +225,7 @@ impl eframe::App for App {
             ui.add_space(10.0);
 
             ui.group(|ui| {
-                ui.label(egui::RichText::new("Endpoint for Anarlog").strong());
+                ui.label(egui::RichText::new("Compatible base URL").strong());
                 ui.horizontal(|ui| {
                     ui.monospace(self.config.endpoint());
                     let copied = self
@@ -239,13 +238,26 @@ impl eframe::App for App {
                         self.copied_until = Some(Instant::now() + Duration::from_secs(2));
                     }
                 });
-                ui.label(
-                    egui::RichText::new(
-                        "Anarlog: Settings > Transcription > provider with a custom base URL > paste the URL above.",
-                    )
-                    .small()
-                    .weak(),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    for (enabled, label) in [
+                        (self.config.api.deepgram, "POST /v1/listen"),
+                        (self.config.api.openai, "POST /v1/audio/transcriptions"),
+                    ] {
+                        let text = if enabled {
+                            egui::RichText::new(label).small()
+                        } else {
+                            egui::RichText::new(format!("{label} (off)")).small().weak()
+                        };
+                        ui.label(text);
+                    }
+                });
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("API flavors").strong());
+                ui.checkbox(&mut self.draft.api.deepgram, "Deepgram");
+                ui.checkbox(&mut self.draft.api.openai, "OpenAI");
             });
 
             ui.add_space(12.0);
@@ -287,13 +299,11 @@ impl eframe::App for App {
                         ui.end_row();
 
                         ui.label("Release weights after");
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.draft.idle_secs)
-                                    .range(30..=7200)
-                                    .suffix(" s"),
-                            );
-                        });
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.idle_secs)
+                                .range(30..=7200)
+                                .suffix(" s"),
+                        );
                         ui.end_row();
 
                         ui.label("Transcript");
@@ -311,25 +321,59 @@ impl eframe::App for App {
                         });
                         ui.end_row();
 
-                        ui.label("Pre-warm while recording");
-                        ui.checkbox(&mut self.draft.prewarm, "");
-                        ui.end_row();
-
-                        ui.label("Anarlog database");
+                        ui.label("Language");
                         ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.anarlog_db)
-                                .hint_text("/path/to/hyprnote/app.db")
-                                .desired_width(260.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("Force language");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.force_language)
+                            egui::TextEdit::singleline(&mut self.draft.language)
                                 .hint_text("auto")
                                 .desired_width(80.0),
                         );
                         ui.end_row();
+
+                        ui.label("Warm the model");
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("warm-mode")
+                                .selected_text(warm_label(&self.draft.warm.mode))
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        ("none", "never"),
+                                        ("process", "while an app runs"),
+                                        ("sqlite", "while a database changes"),
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.draft.warm.mode,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                        });
+                        ui.end_row();
+
+                        if self.draft.warm.mode != "none" {
+                            ui.label(match self.draft.warm.mode.as_str() {
+                                "process" => "App names",
+                                _ => "Database",
+                            });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.draft.warm.target)
+                                    .hint_text(match self.draft.warm.mode.as_str() {
+                                        "process" => "Anarlog, hyprnote",
+                                        _ => "/path/to/app.db",
+                                    })
+                                    .desired_width(260.0),
+                            );
+                            ui.end_row();
+                        }
+
+                        if self.draft.warm.mode == "sqlite" {
+                            ui.label("Active query");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.draft.warm.query)
+                                    .hint_text("empty = database written to recently")
+                                    .desired_width(260.0),
+                            );
+                            ui.end_row();
+                        }
 
                         ui.label("Start bridge on launch");
                         ui.checkbox(&mut self.draft.start_on_launch, "");
@@ -399,6 +443,14 @@ fn write_png(path: &std::path::Path, image: &egui::ColorImage) -> anyhow::Result
     }
     writer.write_image_data(&raw)?;
     Ok(())
+}
+
+fn warm_label(mode: &str) -> &'static str {
+    match mode {
+        "process" => "while an app runs",
+        "sqlite" => "while a database changes",
+        _ => "never",
+    }
 }
 
 pub fn copy_to_clipboard(text: &str) {
