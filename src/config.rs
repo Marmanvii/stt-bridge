@@ -328,16 +328,19 @@ mod tests {
         config.model.clear();
         assert!(config.validate().is_err());
 
-        let mut config = Config::default();
-        config.port = 80;
+        let config = Config { port: 80, ..Config::default() };
         assert!(config.validate().is_err());
 
-        let mut config = Config::default();
-        config.api = ApiConfig { deepgram: false, openai: false };
+        let config = Config {
+            api: ApiConfig { deepgram: false, openai: false },
+            ..Config::default()
+        };
         assert!(config.validate().is_err());
 
-        let mut config = Config::default();
-        config.warm = WarmConfig { mode: "sqlite".into(), target: String::new(), query: String::new() };
+        let config = Config {
+            warm: WarmConfig { mode: "sqlite".into(), ..WarmConfig::default() },
+            ..Config::default()
+        };
         assert!(config.validate().is_err());
 
         assert!(Config::default().validate().is_ok());

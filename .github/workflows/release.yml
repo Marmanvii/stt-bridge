@@ -1,0 +1,115 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to label the build with (e.g. 0.1.0)
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-14          # Apple silicon; MLX has no Intel macOS build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        id: version
+        run: |
+          tag="${{ github.event.inputs.version || github.ref_name }}"
+          echo "value=${tag#v}" >> "$GITHUB_OUTPUT"
+      - name: Build and bundle
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: ./scripts/make-app.sh
+      - name: Package
+        run: |
+          mkdir -p out
+          # ditto keeps the bundle layout and the ad-hoc signature intact
+          ditto -c -k --keepParent "dist/STT Bridge.app" \
+            "out/STT-Bridge-${{ steps.version.outputs.value }}-macos-arm64.zip"
+          shasum -a 256 out/*.zip > out/sha256-macos.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: System libraries for egui/winit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev
+      - name: Version
+        id: version
+        run: |
+          tag="${{ github.event.inputs.version || github.ref_name }}"
+          echo "value=${tag#v}" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release
+      - name: Package
+        run: |
+          version="${{ steps.version.outputs.value }}"
+          stage="out/stt-bridge-$version-linux-x86_64"
+          mkdir -p "$stage"
+          cp target/release/stt-bridge "$stage/"
+          cp README.md LICENSE "$stage/"
+          cat > "$stage/INSTALL.txt" <<EOF
+          Extract anywhere and run ./stt-bridge.
+          The tray icon needs a StatusNotifier host (most desktops provide one).
+          Inference runs on MLX for Linux: the app installs mlx[cpu] on first run,
+          so transcriptions are CPU-bound and slower than on Apple silicon.
+          Put the binary on PATH (~/.local/bin) and copy stt-bridge.desktop to
+          ~/.config/autostart/ if you want it to start on login. Edit Exec= in that
+          file if the binary lives somewhere else.
+          EOF
+          cat > "$stage/stt-bridge.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=STT Bridge
+          Exec=stt-bridge
+          X-GNOME-Autostart-enabled=true
+          EOF
+          tar -czf "out/stt-bridge-$version-linux-x86_64.tar.gz" -C out "stt-bridge-$version-linux-x86_64"
+          sha256sum out/*.tar.gz > out/sha256-linux.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect
+        run: |
+          mkdir -p out
+          find artifacts -type f -exec cp {} out/ \;
+          cat out/sha256-*.txt > out/sha256sums.txt
+          rm -f out/sha256-macos.txt out/sha256-linux.txt
+          ls -la out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          if [[ ! "$tag" == v* ]]; then tag="v$(date +%Y.%m.%d)"; fi
+          gh release create "$tag" out/* \
+            --title "STT Bridge ${tag#v}" \
+            --generate-notes \
+            || gh release upload "$tag" out/* --clobber

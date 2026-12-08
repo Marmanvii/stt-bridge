@@ -8,6 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const DEPS: &[&str] = &["mlx-audio", "fastapi", "uvicorn[standard]", "python-multipart"];
+/// MLX ships Linux wheels for CUDA and CPU; macOS wheels are Metal-only.
+#[cfg(target_os = "linux")]
+const PLATFORM_DEPS: &[&str] = &["mlx[cpu]"];
+#[cfg(not(target_os = "linux"))]
+const PLATFORM_DEPS: &[&str] = &[];
 
 pub enum Cmd {
     Start(Config),
@@ -356,13 +361,22 @@ impl Worker {
 
         self.set_phase("Installing mlx-audio (a few minutes)…");
         let uv_install = self.run_setup(
-            Command::new("uv").args(["pip", "install", "--python"]).arg(&python).args(DEPS),
+            Command::new("uv")
+                .args(["pip", "install", "--python"])
+                .arg(&python)
+                .args(DEPS)
+                .args(PLATFORM_DEPS),
         );
         if uv_install.is_err() {
             if self.abort.load(Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
             }
-            self.run_setup(Command::new(venv.join("bin/pip")).arg("install").args(DEPS))?;
+            self.run_setup(
+                Command::new(venv.join("bin/pip"))
+                    .arg("install")
+                    .args(DEPS)
+                    .args(PLATFORM_DEPS),
+            )?;
         }
 
         self.set_phase("Downloading model…");

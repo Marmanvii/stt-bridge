@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: System libraries for egui/winit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  build-macos:
+    runs-on: macos-14          # Apple silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Bundle the app
+        run: ./scripts/make-app.sh
+      - name: Check the bundle
+        run: |
+          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "dist/STT Bridge.app/Contents/Info.plist"
+          codesign -dv "dist/STT Bridge.app" 2>&1 | grep Signature
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STT-Bridge-macos-arm64
+          path: dist/STT Bridge.app
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: System libraries for egui/winit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev
+      - run: cargo build --release
+      - run: ./target/release/stt-bridge --help || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stt-bridge-linux-x86_64
+          path: target/release/stt-bridge
+          if-no-files-found: error

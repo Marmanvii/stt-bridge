@@ -12,15 +12,45 @@ default). A warm mode can load them earlier.
 
 ## Install
 
+Prebuilt archives come from GitHub Actions. Each tagged release attaches a macOS
+bundle and a Linux tarball.
+
+macOS, Apple silicon:
+
+```bash
+curl -L -o stt-bridge.zip \
+  https://github.com/Marmanvii/stt-bridge/releases/latest/download/STT-Bridge-macos-arm64.zip
+ditto -x -k stt-bridge.zip /Applications
+open "/Applications/STT Bridge.app"
+```
+
+Downloading with `curl` avoids the quarantine flag, so Gatekeeper does not block
+it. A browser download needs right-click → Open once, because the bundle is signed
+ad-hoc rather than with a Developer ID.
+
+Linux x86_64:
+
+```bash
+curl -L -o stt-bridge.tar.gz \
+  https://github.com/Marmanvii/stt-bridge/releases/latest/download/stt-bridge-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin && tar -xzf stt-bridge.tar.gz -C /tmp
+install /tmp/stt-bridge-*/stt-bridge ~/.local/bin/stt-bridge
+stt-bridge
+```
+
+Linux inference uses `mlx[cpu]`, which the app installs on first run: correct, but
+slower than Metal.
+
+From source (either platform):
+
 ```bash
 git clone https://github.com/Marmanvii/stt-bridge
 cd stt-bridge
-./scripts/make-app.sh
-open "dist/STT Bridge.app"
+./scripts/make-app.sh        # macOS bundle; on Linux use cargo build --release
 ```
 
 Needs Rust stable (built with 1.100), [`uv`](https://docs.astral.sh/uv/) or
-`python3`, and Apple silicon. The first launch creates a virtualenv in
+`python3`, and Apple silicon for Metal. The first launch creates a virtualenv in
 `~/Library/Application Support/STTBridge/`, installs `mlx-audio`, and downloads
 the selected checkpoint. Later launches reuse both.
 
@@ -132,8 +162,12 @@ renamed to `STTBridge`, keeping the venv and downloaded weights.
 
 ```bash
 cargo test                 # config migration, validation, registry, model ids
+cargo clippy --all-targets -- -D warnings
 ./scripts/smoke.sh         # both APIs against a running bridge
 ```
+
+`.github/workflows/ci.yml` runs those on Linux and builds both targets.
+`.github/workflows/release.yml` publishes the archives on a `v*` tag.
 
 `assets/sample-stereo.wav` holds Spanish on the left channel and English on the
 right, so the smoke test also covers channel separation.

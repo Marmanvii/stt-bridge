@@ -11,6 +11,7 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 command -v cargo >/dev/null 2>&1 || { echo "cargo not found — install Rust: https://rustup.rs"; exit 1; }
 
+VERSION="${VERSION:-$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys;print(json.load(sys.stdin)["packages"][0]["version"])')}"
 cargo build --release
 
 APP="dist/STT Bridge.app"
@@ -30,7 +31,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>stt-bridge</string>
   <key>CFBundleIconFile</key><string>tray.png</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
@@ -40,6 +41,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+/usr/bin/sed -i '' "s/__VERSION__/$VERSION/" "$APP/Contents/Info.plist" 2>/dev/null || \
+  sed -i "s/__VERSION__/$VERSION/" "$APP/Contents/Info.plist"
 
 # Ad-hoc signing gives the bundle a stable identity, so macOS remembers
 # permission decisions instead of asking again after every rebuild.
