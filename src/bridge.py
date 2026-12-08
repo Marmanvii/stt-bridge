@@ -493,6 +493,22 @@ async def lifespan(app: FastAPI):
 # --- serializers -----------------------------------------------------------
 
 
+def disabled(flavor: str) -> JSONResponse:
+    return JSONResponse(
+        {
+            "error": {
+                "message": f"the {flavor} API flavor is disabled in settings",
+                "enabled": [
+                    name
+                    for name, on in (("deepgram", API_DEEPGRAM), ("openai", API_OPENAI))
+                    if on
+                ],
+            }
+        },
+        status_code=404,
+    )
+
+
 def deepgram_payload(transcription: Transcription, raw: bytes) -> dict:
     duration = max(
         transcription.duration,
@@ -651,6 +667,8 @@ async def run(request: Request, paths: list[str], language: str, mode: str, hotw
 @app.post("/v1/listen")
 @app.post("/listen")
 async def deepgram_listen(request: Request):
+    if not API_DEEPGRAM:
+        return disabled("deepgram")
     params = {k.lower(): v for k, v in request.query_params.items()}
     if int(request.headers.get("content-length") or 0) > MAX_BODY:
         return JSONResponse(
@@ -730,6 +748,8 @@ async def deepgram_listen(request: Request):
 @app.post("/v1/audio/transcriptions")
 @app.post("/audio/transcriptions")
 async def openai_transcriptions(request: Request):
+    if not API_OPENAI:
+        return disabled("openai")
     if int(request.headers.get("content-length") or 0) > MAX_BODY:
         return JSONResponse(
             {"error": {"message": "audio exceeds 512 MB"}}, status_code=413
