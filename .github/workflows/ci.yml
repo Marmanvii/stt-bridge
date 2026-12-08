@@ -24,7 +24,7 @@ jobs:
       - run: cargo test
 
   build-macos:
-    runs-on: macos-14          # Apple silicon
+    runs-on: macos-latest      # arm64 image
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

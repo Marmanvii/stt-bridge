@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-14          # Apple silicon; MLX has no Intel macOS build
+    runs-on: macos-latest      # resolves to an arm64 image; the pinned macos-14 label is not provisioned for this account
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
