@@ -26,7 +26,15 @@ open "/Applications/STT Bridge.app"
 
 Downloading with `curl` avoids the quarantine flag, so Gatekeeper does not block
 it. A browser download needs right-click → Open once, because the bundle is signed
-ad-hoc rather than with a Developer ID.
+ad-hoc rather than with a Developer ID; notarization needs a paid Apple Developer
+account.
+
+Every release also ships `sha256sums.txt`:
+
+```bash
+curl -sL -O https://github.com/Marmanvii/stt-bridge/releases/latest/download/sha256sums.txt
+shasum -a 256 -c sha256sums.txt
+```
 
 Linux x86_64:
 
@@ -38,8 +46,9 @@ install /tmp/stt-bridge-*/stt-bridge ~/.local/bin/stt-bridge
 stt-bridge
 ```
 
-Linux inference uses `mlx[cpu]`, which the app installs on first run: correct, but
-slower than Metal.
+Linux builds are x86_64, from `ubuntu-24.04`. Inference uses `mlx[cpu]`, which the
+app installs on first run: same models, no Metal, so expect a few times slower
+than an M-series Mac.
 
 From source (either platform):
 
@@ -166,8 +175,11 @@ cargo clippy --all-targets -- -D warnings
 ./scripts/smoke.sh         # both APIs against a running bridge
 ```
 
-`.github/workflows/ci.yml` runs those on Linux and builds both targets.
-`.github/workflows/release.yml` publishes the archives on a `v*` tag.
+`.github/workflows/ci.yml` runs clippy and tests on Linux, then builds both
+targets. `.github/workflows/release.yml` publishes the archives on a `v*` tag:
+macOS on `macos-latest` (an arm64 image) and Linux on `ubuntu-24.04`. The pinned
+`macos-14` label is not provisioned for this account, which is why the moving
+label is used.
 
 `assets/sample-stereo.wav` holds Spanish on the left channel and English on the
 right, so the smoke test also covers channel separation.
