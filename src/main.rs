@@ -3,6 +3,7 @@ mod config;
 mod supervisor;
 mod tray;
 mod uninstall;
+mod updates;
 
 use anyhow::Context;
 use eframe::egui;
@@ -14,7 +15,7 @@ fn main() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([620.0, 545.0])
+            .with_inner_size([620.0, 575.0])
             .with_min_inner_size([520.0, 420.0])
             .with_title("STT Bridge")
             .with_visible(visible),

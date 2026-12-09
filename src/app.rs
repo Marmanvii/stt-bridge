@@ -1,7 +1,7 @@
 use crate::config::{data_dir, normalize_model, registry, Config, ModelEntry};
 use crate::supervisor::{self, Cmd, Status, Supervisor};
 use eframe::egui;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +32,26 @@ pub struct App {
     form_error: Option<String>,
     models: Vec<ModelEntry>,
     uninstall: Option<Uninstall>,
+    update: UpdateState,
+    update_tx: Sender<UpdateMsg>,
+    update_rx: Receiver<UpdateMsg>,
+}
+
+#[derive(Default)]
+enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    Latest,
+    Available(crate::updates::Release),
+    Downloading(crate::updates::Release),
+    Ready(std::path::PathBuf, String),
+    Failed(String),
+}
+
+enum UpdateMsg {
+    Checked(Result<Option<crate::updates::Release>, String>),
+    Downloaded(Result<std::path::PathBuf, String>, String),
 }
 
 /// What the uninstall dialog is offering to delete, measured when it opens.
@@ -58,6 +78,7 @@ impl App {
             eprintln!("could not write bridge.py: {err:#}");
         }
 
+        let (update_tx, update_rx) = std::sync::mpsc::channel();
         let (tx, actions) = std::sync::mpsc::channel();
         let tray = match crate::tray::Tray::new(tx) {
             Ok(tray) => Some(tray),
@@ -67,7 +88,7 @@ impl App {
             }
         };
 
-        Self {
+        let mut app = Self {
             draft: config.clone(),
             config,
             dirty: false,
@@ -86,7 +107,14 @@ impl App {
             form_error: None,
             models: registry(),
             uninstall: None,
+            update: UpdateState::Idle,
+            update_tx,
+            update_rx,
+        };
+        if app.config.check_updates && update_check_due() {
+            app.start_check();
         }
+        app
     }
 
     fn apply(&mut self) {
@@ -115,7 +143,8 @@ impl App {
             || self.draft.warm.mode != self.config.warm.mode
             || self.draft.warm.target != self.config.warm.target
             || self.draft.warm.query != self.config.warm.query
-            || self.draft.start_on_launch != self.config.start_on_launch;
+            || self.draft.start_on_launch != self.config.start_on_launch
+            || self.draft.check_updates != self.config.check_updates;
     }
 
     fn handle_actions(&mut self, ctx: &egui::Context) {
@@ -247,6 +276,7 @@ impl App {
                 {
                     self.show_logs = !self.show_logs;
                 }
+                self.update_button(ui);
             });
         });
         if let Some(capabilities) = &self.status.capabilities {
@@ -452,6 +482,10 @@ impl App {
                 ui.label("On launch");
                 ui.checkbox(&mut self.draft.start_on_launch, "start the bridge");
                 ui.end_row();
+
+                ui.label("Updates");
+                ui.checkbox(&mut self.draft.check_updates, "ask GitHub once a day");
+                ui.end_row();
             });
 
         if self.draft.warm.mode == "none" && crate::config::anarlog_installed() {
@@ -629,6 +663,158 @@ impl App {
         }
     }
 
+    fn update_button(&mut self, ui: &mut egui::Ui) {
+        let mut check = false;
+        let mut download = None;
+        let mut install = false;
+        match &self.update {
+            UpdateState::Idle => {
+                if ui
+                    .small_button("Check for updates")
+                    .on_hover_text("Asks GitHub for the latest release")
+                    .clicked()
+                {
+                    check = true;
+                }
+            }
+            UpdateState::Checking => {
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(egui::RichText::new("Checking…").small()),
+                );
+            }
+            UpdateState::Latest => {
+                ui.label(egui::RichText::new("Up to date").small().weak());
+            }
+            UpdateState::Available(release) => {
+                let label = if cfg!(target_os = "macos") {
+                    format!("Update to {}", release.version)
+                } else {
+                    format!("Download {}", release.version)
+                };
+                if ui.button(label).clicked() {
+                    if cfg!(target_os = "macos") {
+                        download = Some(release.clone());
+                    } else {
+                        crate::updates::open_page(&release.page);
+                    }
+                }
+            }
+            UpdateState::Downloading(release) => {
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(format!("Downloading {}…", release.version)),
+                );
+            }
+            UpdateState::Ready(_, version) => {
+                if ui
+                    .button(format!("Restart to update to {version}"))
+                    .clicked()
+                {
+                    install = true;
+                }
+            }
+            UpdateState::Failed(err) => {
+                if ui
+                    .small_button("Update check failed")
+                    .on_hover_text(err)
+                    .clicked()
+                {
+                    check = true;
+                }
+            }
+        }
+
+        if check {
+            self.start_check();
+        }
+        if let Some(release) = download {
+            self.start_download(release);
+        }
+        if install {
+            let archive = match &self.update {
+                UpdateState::Ready(path, _) => Some(path.clone()),
+                _ => None,
+            };
+            if let Some(archive) = archive {
+                match crate::updates::apply(&archive) {
+                    Ok(()) => self.quit = true,
+                    Err(err) => self.update = UpdateState::Failed(err.to_string()),
+                }
+            }
+        }
+    }
+
+    fn start_check(&mut self) {
+        if matches!(
+            self.update,
+            UpdateState::Checking | UpdateState::Downloading(_)
+        ) {
+            return;
+        }
+        self.update = UpdateState::Checking;
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::updates::check().map_err(|err| err.to_string());
+            if result.is_ok() {
+                mark_update_checked();
+            }
+            let _ = tx.send(UpdateMsg::Checked(result));
+        });
+    }
+
+    fn start_download(&mut self, release: crate::updates::Release) {
+        self.update = UpdateState::Downloading(release.clone());
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let version = release.version.clone();
+            let result = crate::updates::download(&release).map_err(|err| err.to_string());
+            let _ = tx.send(UpdateMsg::Downloaded(result, version));
+        });
+    }
+
+    fn poll_updates(&mut self) {
+        self.pump_updates();
+        self.auto_update();
+    }
+
+    fn pump_updates(&mut self) {
+        while let Ok(message) = self.update_rx.try_recv() {
+            self.update = match message {
+                UpdateMsg::Checked(Ok(Some(release))) => UpdateState::Available(release),
+                UpdateMsg::Checked(Ok(None)) => UpdateState::Latest,
+                UpdateMsg::Checked(Err(err)) => UpdateState::Failed(err),
+                UpdateMsg::Downloaded(Ok(archive), version) => UpdateState::Ready(archive, version),
+                UpdateMsg::Downloaded(Err(err), _) => UpdateState::Failed(err),
+            };
+        }
+    }
+
+    /// Drives the whole flow when no one can click: used to exercise the swap
+    /// against a real release.
+    fn auto_update(&mut self) {
+        if std::env::var("STT_BRIDGE_AUTO_UPDATE").is_err() {
+            return;
+        }
+        enum Step {
+            Download(crate::updates::Release),
+            Install(std::path::PathBuf),
+        }
+        let step = match &self.update {
+            UpdateState::Available(release) => Some(Step::Download(release.clone())),
+            UpdateState::Ready(path, _) => Some(Step::Install(path.clone())),
+            _ => None,
+        };
+        match step {
+            Some(Step::Download(release)) => self.start_download(release),
+            Some(Step::Install(archive)) => {
+                let applied = crate::updates::apply(&archive).is_ok();
+                self.quit = self.quit || applied;
+            }
+            None => {}
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.form_error {
             ui.colored_label(egui::Color32::from_rgb(220, 90, 80), error);
@@ -716,6 +902,7 @@ impl eframe::App for App {
         }
 
         self.handle_actions(ctx);
+        self.poll_updates();
         if self.quit {
             self.sup.shutdown();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -830,4 +1017,30 @@ pub fn open_path(path: &std::path::Path) {
     #[cfg(not(target_os = "macos"))]
     let program = "xdg-open";
     let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
+fn update_stamp_path() -> std::path::PathBuf {
+    data_dir().join("update-check")
+}
+
+fn update_check_due() -> bool {
+    let Ok(raw) = std::fs::read_to_string(update_stamp_path()) else {
+        return true;
+    };
+    let Ok(last) = raw.trim().parse::<u64>() else {
+        return true;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    now.saturating_sub(last) > 24 * 60 * 60
+}
+
+fn mark_update_checked() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let _ = std::fs::write(update_stamp_path(), now.to_string());
 }

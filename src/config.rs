@@ -104,6 +104,7 @@ pub struct Config {
     pub api: ApiConfig,
     pub warm: WarmConfig,
     pub start_on_launch: bool,
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -117,6 +118,7 @@ impl Default for Config {
             api: ApiConfig::default(),
             warm: WarmConfig::default(),
             start_on_launch: true,
+            check_updates: true,
         }
     }
 }

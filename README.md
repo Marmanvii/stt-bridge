@@ -46,6 +46,17 @@ Needs Rust stable, [`uv`](https://docs.astral.sh/uv/) or `python3`. The first
 launch creates a virtualenv in `~/Library/Application Support/STTBridge/`,
 installs `mlx-audio`, and downloads the selected checkpoint.
 
+## Updates
+
+The window asks GitHub for the latest release once a day and shows the answer in
+the header. `Update to 0.1.9` downloads the macOS bundle, checks it against the
+release checksums, swaps it in and reopens; `Check for updates` does the same on
+demand, and the switch under Behaviour turns the daily check off.
+
+Homebrew users can keep upgrading with `brew upgrade --cask marmanvii/tap/stt-bridge` instead —
+updating from inside the app leaves Homebrew's receipt pointing at the previous
+version. Linux has no self-update: the header opens the release page.
+
 ## Using it
 
 The window shows the base URL, `http://127.0.0.1:8477/v1`. The client must allow
