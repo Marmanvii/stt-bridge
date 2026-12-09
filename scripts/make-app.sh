@@ -15,7 +15,10 @@ VERSION="${VERSION:-$(cargo metadata --no-deps --format-version 1 | python3 -c '
 cargo build --release
 
 APP="dist/STT-Bridge.app"
-rm -rf "$APP"
+# Old builds under former app names would otherwise stay registered with
+# Launch Services and show up as duplicates in launchers.
+rm -rf dist
+mkdir -p dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/stt-bridge "$APP/Contents/MacOS/stt-bridge"
 cp assets/tray.png "$APP/Contents/Resources/tray.png"
