@@ -45,6 +45,7 @@ impl Tray {
             let open = MenuItem::with_id("open", "Open settings", true, None);
             let copy = MenuItem::with_id("copy", "Copy endpoint", true, None);
             let restart = MenuItem::with_id("restart", "Restart bridge", true, None);
+            let uninstall = MenuItem::with_id("uninstall", "Uninstall…", true, None);
             let quit = MenuItem::with_id("quit", "Quit STT Bridge", true, None);
             menu.append_items(&[
                 &status_item,
@@ -54,6 +55,7 @@ impl Tray {
                 &copy,
                 &restart,
                 &PredefinedMenuItem::separator(),
+                &uninstall,
                 &quit,
             ])?;
 
@@ -64,6 +66,7 @@ impl Tray {
                         "open" => Some(Action::Open),
                         "copy" => Some(Action::CopyEndpoint),
                         "restart" => Some(Action::Restart),
+                        "uninstall" => Some(Action::Uninstall),
                         "quit" => Some(Action::Quit),
                         _ => None,
                     };

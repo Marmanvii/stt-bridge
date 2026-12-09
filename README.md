@@ -190,49 +190,39 @@ development packages.
 
 ## Uninstall
 
-Nothing is installed at the OS level: no launch agent, no login item, no privileged
-helper, so quitting the app from the tray stops everything it runs.
+Open the window (tray → **Open settings**), scroll to **Remove**, press
+**Uninstall STT Bridge…**. It lists what it will delete, deletes it once the app
+quits, and leaves nothing behind:
 
-Homebrew:
+- the app bundle
+- settings, venv and logs
+- the checkpoints this app downloaded — untick to keep them, since each is
+  several GB
+
+Model weights sit in the shared Hugging Face cache, so the dialog counts only the
+ones this app fetched and removes their blobs, not the ones other tools use.
+
+Anarlog keeps its own settings: remove the custom provider there afterwards.
+
+Homebrew users can uninstall the app without opening it:
 
 ```bash
-brew uninstall --cask marmanvii/tap/stt-bridge          # the app bundle
-brew uninstall --cask --zap marmanvii/tap/stt-bridge    # and the support folder
-brew untap marmanvii/tap                                # optional
+brew uninstall --cask marmanvii/tap/stt-bridge        # app only
+brew uninstall --cask --zap marmanvii/tap/stt-bridge  # app and settings
 ```
 
-`--zap` has to run in the same command as the uninstall.
+`--zap` has to run in the same command as the uninstall. Neither form touches the
+weight cache; use the in-app uninstaller for that.
 
-Installed with `install.sh`:
+By hand, if the app is already gone:
 
 ```bash
-osascript -e 'quit app "STT Bridge"'
 rm -rf "/Applications/STT-Bridge.app" \
        "$HOME/Library/Application Support/STTBridge"
 ```
 
-The support folder holds `config.json`, `bridge.py`, `bridge.log` and the venv (about
-500 MB). Model weights are not there: they sit in the shared Hugging Face cache, which
-other tools also use, so remove only the entries this app downloaded:
-
-```bash
-du -sh ~/.cache/huggingface/hub/models--* | sort -h | tail -n 20
-rm -rf ~/.cache/huggingface/hub/models--CohereLabs--cohere-transcribe-2.0 \
-       ~/.cache/huggingface/hub/models--CohereLabs--cohere-transcribe-2.0-nano
-```
-
-About 4 GB for the 2.1B checkpoint and 1 GB for nano.
-
-Linux:
-
-```bash
-pkill -f "bin/stt-bridge"
-rm -f ~/.local/bin/stt-bridge
-rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/STTBridge"
-```
-
-Also remove the custom provider in Anarlog, otherwise it keeps pointing at a port
-nothing is listening on.
+On Linux: `rm -f ~/.local/bin/stt-bridge` and
+`rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/STTBridge"`.
 
 ## Troubleshooting
 

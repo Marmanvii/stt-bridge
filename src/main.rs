@@ -2,6 +2,7 @@ mod app;
 mod config;
 mod supervisor;
 mod tray;
+mod uninstall;
 
 use anyhow::Context;
 use eframe::egui;

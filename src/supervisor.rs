@@ -421,6 +421,7 @@ impl Worker {
         std::fs::create_dir_all(&dir)?;
         let bridge = dir.join("bridge.py");
         std::fs::write(&bridge, include_str!("bridge.py"))?;
+        record_model(&dir, &config.model);
 
         let python = venv_python();
         let deps = platform_deps();
@@ -510,6 +511,26 @@ impl Worker {
             .map(|s| s.success())
             .unwrap_or(false)
     }
+}
+
+/// Remember which checkpoints this app downloaded, so uninstall can offer to
+/// delete them without touching models other tools put in the same cache.
+fn record_model(dir: &Path, model: &str) {
+    if !model.contains('/') || model.starts_with('.') || Path::new(model).is_absolute() {
+        return;
+    }
+    let path = dir.join("models-used.txt");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.lines().any(|line| line == model) {
+        return;
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(model);
+    text.push('\n');
+    let _ = std::fs::write(path, text);
 }
 
 fn flag(enabled: bool) -> &'static str {

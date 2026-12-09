@@ -9,6 +9,7 @@ pub enum Action {
     Open,
     Restart,
     CopyEndpoint,
+    Uninstall,
     Quit,
 }
 
@@ -30,6 +31,16 @@ pub struct App {
     start_hidden: bool,
     form_error: Option<String>,
     models: Vec<ModelEntry>,
+    uninstall: Option<Uninstall>,
+}
+
+/// What the uninstall dialog is offering to delete, measured when it opens.
+struct Uninstall {
+    bundle: Option<std::path::PathBuf>,
+    bundle_size: u64,
+    support_size: u64,
+    models: Vec<crate::uninstall::CachedModel>,
+    delete_models: bool,
 }
 
 impl App {
@@ -73,6 +84,7 @@ impl App {
             start_hidden: std::env::var("STT_BRIDGE_TRAY_VISIBLE").is_err(),
             form_error: None,
             models: registry(),
+            uninstall: None,
         }
     }
 
@@ -116,6 +128,11 @@ impl App {
                 Action::CopyEndpoint => {
                     copy_to_clipboard(&self.config.endpoint());
                     self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                }
+                Action::Uninstall => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.open_uninstall();
                 }
                 Action::Quit => self.quit = true,
             }
@@ -468,6 +485,138 @@ impl App {
             });
     }
 
+    fn uninstall_block(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Remove");
+        ui.horizontal(|ui| {
+            if ui.button("Uninstall STT Bridge…").clicked() {
+                self.open_uninstall();
+            }
+            ui.label(
+                egui::RichText::new("Removes the app, its settings and the venv.")
+                    .small()
+                    .weak(),
+            );
+        });
+    }
+
+    fn open_uninstall(&mut self) {
+        let support = data_dir();
+        let bundle = crate::uninstall::bundle_path();
+        let models = crate::uninstall::cached_models(&crate::uninstall::recorded_models(&support));
+        self.uninstall = Some(Uninstall {
+            bundle_size: bundle
+                .as_deref()
+                .map(crate::uninstall::dir_size)
+                .unwrap_or(0),
+            support_size: crate::uninstall::dir_size(&support),
+            bundle,
+            models,
+            delete_models: true,
+        });
+    }
+
+    fn uninstall_dialog(&mut self, ctx: &egui::Context) {
+        let Some(state) = self.uninstall.as_mut() else {
+            return;
+        };
+        let mut close = false;
+        let mut delete = false;
+        let models_size: u64 = state.models.iter().map(|model| model.size).sum();
+
+        egui::Window::new("Uninstall STT Bridge")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(430.0);
+                ui.label("Deleted when you confirm:");
+                ui.add_space(6.0);
+                if let Some(bundle) = &state.bundle {
+                    ui.label(format!(
+                        "· {} — {}",
+                        bundle.display(),
+                        crate::uninstall::human_size(state.bundle_size)
+                    ));
+                }
+                ui.label(format!(
+                    "· settings, venv and logs — {}",
+                    crate::uninstall::human_size(state.support_size)
+                ));
+
+                if state.models.is_empty() {
+                    ui.checkbox(
+                        &mut state.delete_models,
+                        "Downloaded models — none recorded",
+                    )
+                    .on_disabled_hover_text("The app records each model it downloads.");
+                    state.delete_models = false;
+                } else {
+                    ui.checkbox(
+                        &mut state.delete_models,
+                        format!(
+                            "Downloaded models — {} ({} file{})",
+                            crate::uninstall::human_size(models_size),
+                            state.models.len(),
+                            if state.models.len() == 1 { "" } else { "s" }
+                        ),
+                    );
+                    ui.indent("models", |ui| {
+                        for model in &state.models {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {}",
+                                    model.id,
+                                    crate::uninstall::human_size(model.size)
+                                ))
+                                .small()
+                                .weak(),
+                            );
+                        }
+                    });
+                }
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Anarlog keeps its own settings: remove the custom provider there.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                    let danger = egui::Button::new("Delete and quit")
+                        .fill(egui::Color32::from_rgb(180, 60, 55));
+                    if ui.add(danger).clicked() {
+                        delete = true;
+                    }
+                });
+            });
+
+        if close {
+            self.uninstall = None;
+            return;
+        }
+        if delete {
+            let mut paths = vec![data_dir()];
+            if let Some(bundle) = state.bundle.clone() {
+                paths.push(bundle);
+            }
+            if state.delete_models {
+                for model in &state.models {
+                    paths.push(model.dir.clone());
+                    paths.extend(model.exclusive_blobs.iter().cloned());
+                }
+            }
+            self.uninstall = None;
+            let _ = crate::uninstall::spawn_removal(&paths);
+            self.quit = true;
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.form_error {
             ui.colored_label(egui::Color32::from_rgb(220, 90, 80), error);
@@ -534,6 +683,8 @@ impl App {
                         card(ui, |ui| self.model_block(ui));
                         ui.add_space(14.0);
                         self.behaviour_block(ui);
+                        ui.add_space(16.0);
+                        self.uninstall_block(ui);
                         ui.add_space(8.0);
                     });
             });
@@ -576,10 +727,18 @@ impl eframe::App for App {
             }
         }
         self.snapshot_tick(ui.ctx());
+        // Keeps the dialog reachable from a snapshot run, where nothing can be clicked.
+        if self.snapshot.is_some()
+            && std::env::var("STT_BRIDGE_SHOW_UNINSTALL").is_ok()
+            && self.uninstall.is_none()
+        {
+            self.open_uninstall();
+        }
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
 
         self.layout_sections(ui);
+        self.uninstall_dialog(ui.ctx());
 
         self.mark_dirty();
     }
