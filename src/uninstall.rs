@@ -15,6 +15,17 @@ pub fn hub_cache() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/huggingface/hub")
 }
 
+/// Homebrew keeps receipts for what it installed; deleting the bundle behind its
+/// back leaves `brew list` pointing at something that no longer exists.
+pub fn installed_by_brew() -> bool {
+    [
+        "/opt/homebrew/Caskroom/stt-bridge",
+        "/usr/local/Caskroom/stt-bridge",
+    ]
+    .iter()
+    .any(|dir| Path::new(dir).is_dir())
+}
+
 /// `/Applications/STT-Bridge.app` when running from a bundle, `None` for a dev build.
 pub fn bundle_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

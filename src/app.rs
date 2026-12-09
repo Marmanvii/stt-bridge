@@ -41,6 +41,7 @@ struct Uninstall {
     support_size: u64,
     models: Vec<crate::uninstall::CachedModel>,
     delete_models: bool,
+    brew: bool,
 }
 
 impl App {
@@ -512,6 +513,7 @@ impl App {
             bundle,
             models,
             delete_models: true,
+            brew: crate::uninstall::installed_by_brew(),
         });
     }
 
@@ -576,6 +578,16 @@ impl App {
                 }
 
                 ui.add_space(8.0);
+                if state.brew {
+                    ui.label(
+                        egui::RichText::new(
+                            "Installed with Homebrew: run \"brew uninstall --cask stt-bridge\" \
+                             afterwards, or Homebrew keeps a stale receipt.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                }
                 ui.label(
                     egui::RichText::new(
                         "Anarlog keeps its own settings: remove the custom provider there.",
