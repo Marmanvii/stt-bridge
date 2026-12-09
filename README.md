@@ -188,6 +188,52 @@ clicking the icon opens the window, and Quit is in it. Build with
 `cargo build --release` after installing the libxkbcommon, libwayland and libx11
 development packages.
 
+## Uninstall
+
+Nothing is installed at the OS level: no launch agent, no login item, no privileged
+helper, so quitting the app from the tray stops everything it runs.
+
+Homebrew:
+
+```bash
+brew uninstall --cask marmanvii/tap/stt-bridge          # the app bundle
+brew uninstall --cask --zap marmanvii/tap/stt-bridge    # and the support folder
+brew untap marmanvii/tap                                # optional
+```
+
+`--zap` has to run in the same command as the uninstall.
+
+Installed with `install.sh`:
+
+```bash
+osascript -e 'quit app "STT Bridge"'
+rm -rf "/Applications/STT-Bridge.app" \
+       "$HOME/Library/Application Support/STTBridge"
+```
+
+The support folder holds `config.json`, `bridge.py`, `bridge.log` and the venv (about
+500 MB). Model weights are not there: they sit in the shared Hugging Face cache, which
+other tools also use, so remove only the entries this app downloaded:
+
+```bash
+du -sh ~/.cache/huggingface/hub/models--* | sort -h | tail -n 20
+rm -rf ~/.cache/huggingface/hub/models--CohereLabs--cohere-transcribe-2.0 \
+       ~/.cache/huggingface/hub/models--CohereLabs--cohere-transcribe-2.0-nano
+```
+
+About 4 GB for the 2.1B checkpoint and 1 GB for nano.
+
+Linux:
+
+```bash
+pkill -f "bin/stt-bridge"
+rm -f ~/.local/bin/stt-bridge
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/STTBridge"
+```
+
+Also remove the custom provider in Anarlog, otherwise it keeps pointing at a port
+nothing is listening on.
+
 ## Troubleshooting
 
 - `address already in use` in `~/Library/Application Support/STTBridge/bridge.log`
