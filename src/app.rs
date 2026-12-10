@@ -46,7 +46,7 @@ enum UpdateState {
     Available(crate::updates::Release),
     Downloading(crate::updates::Release),
     Ready(std::path::PathBuf, String),
-    Failed(String),
+    Failed,
 }
 
 enum UpdateMsg {
@@ -484,7 +484,7 @@ impl App {
                 ui.end_row();
 
                 ui.label("Updates");
-                ui.checkbox(&mut self.draft.check_updates, "ask GitHub once a day");
+                ui.checkbox(&mut self.draft.check_updates, "check once a day");
                 ui.end_row();
             });
 
@@ -509,7 +509,6 @@ impl App {
     }
 
     fn logs_block(&mut self, ui: &mut egui::Ui) {
-        section_label(ui, "Logs");
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
@@ -671,7 +670,7 @@ impl App {
             UpdateState::Idle => {
                 if ui
                     .small_button("Check for updates")
-                    .on_hover_text("Asks GitHub for the latest release")
+                    .on_hover_text("Looks for a newer version")
                     .clicked()
                 {
                     check = true;
@@ -714,10 +713,10 @@ impl App {
                     install = true;
                 }
             }
-            UpdateState::Failed(err) => {
+            UpdateState::Failed => {
                 if ui
                     .small_button("Update check failed")
-                    .on_hover_text(err)
+                    .on_hover_text("No answer from the release server. Try again later.")
                     .clicked()
                 {
                     check = true;
@@ -739,7 +738,10 @@ impl App {
             if let Some(archive) = archive {
                 match crate::updates::apply(&archive) {
                     Ok(()) => self.quit = true,
-                    Err(err) => self.update = UpdateState::Failed(err.to_string()),
+                    Err(err) => {
+                        eprintln!("update install failed: {err}");
+                        self.update = UpdateState::Failed;
+                    }
                 }
             }
         }
@@ -783,9 +785,15 @@ impl App {
             self.update = match message {
                 UpdateMsg::Checked(Ok(Some(release))) => UpdateState::Available(release),
                 UpdateMsg::Checked(Ok(None)) => UpdateState::Latest,
-                UpdateMsg::Checked(Err(err)) => UpdateState::Failed(err),
+                UpdateMsg::Checked(Err(err)) => {
+                    eprintln!("update check failed: {err}");
+                    UpdateState::Failed
+                }
                 UpdateMsg::Downloaded(Ok(archive), version) => UpdateState::Ready(archive, version),
-                UpdateMsg::Downloaded(Err(err), _) => UpdateState::Failed(err),
+                UpdateMsg::Downloaded(Err(err), _) => {
+                    eprintln!("update download failed: {err}");
+                    UpdateState::Failed
+                }
             };
         }
     }
@@ -859,7 +867,6 @@ impl App {
                 .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        section_label(ui, "Logs");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("Open file").clicked() {
                                 open_path(&supervisor::log_path());
@@ -926,6 +933,9 @@ impl eframe::App for App {
             }
         }
         self.snapshot_tick(ui.ctx());
+        if self.snapshot.is_some() && std::env::var("STT_BRIDGE_SHOW_LOGS").is_ok() {
+            self.show_logs = true;
+        }
         // Keeps the dialog reachable from a snapshot run, where nothing can be clicked.
         if self.snapshot.is_some()
             && std::env::var("STT_BRIDGE_SHOW_UNINSTALL").is_ok()

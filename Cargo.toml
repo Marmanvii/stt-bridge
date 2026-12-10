@@ -1,6 +1,6 @@
 [package]
 name = "stt-bridge"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 description = "Menu-bar app that serves any local MLX speech model over Deepgram- or OpenAI-compatible endpoints"
 license = "MIT"
