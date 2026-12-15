@@ -20,6 +20,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -27,6 +28,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import wave
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,7 +41,26 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 # --- configuration ---------------------------------------------------------
 
-MODEL = os.environ.get("STT_BRIDGE_MODEL", "CohereLabs/cohere-transcribe-2.0")
+BACKEND_ENV = os.environ.get("STT_BRIDGE_BACKEND", "").strip().lower()
+MLX_DEFAULT_MODEL = "CohereLabs/cohere-transcribe-2.0"
+WHISPER_DEFAULT_MODEL = "Systran/faster-whisper-large-v3"
+
+
+def backend_name() -> str:
+    """Which runtime runs the checkpoint.
+
+    MLX on macOS and Linux. Windows has no MLX, so it uses CTranslate2 through
+    faster-whisper instead. STT_BRIDGE_BACKEND forces one for testing.
+    """
+    if BACKEND_ENV:
+        return BACKEND_ENV
+    return "faster-whisper" if sys.platform == "win32" else "mlx"
+
+
+MODEL = os.environ.get(
+    "STT_BRIDGE_MODEL",
+    WHISPER_DEFAULT_MODEL if sys.platform == "win32" else MLX_DEFAULT_MODEL,
+)
 HOST = os.environ.get("STT_BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("STT_BRIDGE_PORT", "8477"))
 IDLE_SECS = float(os.environ.get("STT_BRIDGE_IDLE_SECS", "300"))
@@ -136,7 +157,17 @@ _device: str | None = None
 def capabilities(model) -> dict:
     global _capabilities
     if _capabilities is None:
-        _capabilities = probe_capabilities(model)
+        if backend_name() == "faster-whisper":
+            _capabilities = {
+                "params": [],
+                "language": True,
+                "transcript_mode": False,
+                "word_timestamps": True,
+                "hotwords": False,
+                "segments": True,
+            }
+        else:
+            _capabilities = probe_capabilities(model)
     return _capabilities
 
 
@@ -209,13 +240,39 @@ class Transcription:
 def device_name() -> str:
     global _device
     if _device is None:
-        try:
-            import mlx.core as mx
-
-            _device = str(mx.default_device())
-        except Exception:
+        if backend_name() == "faster-whisper":
             _device = "unknown"
+        else:
+            try:
+                import mlx.core as mx
+
+                _device = str(mx.default_device())
+            except Exception:
+                _device = "unknown"
     return _device
+
+
+def whisper_cuda_available() -> bool:
+    try:
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        return False
+
+
+def load_whisper_model():
+    global _device
+    from faster_whisper import WhisperModel
+
+    device = os.environ.get("STT_BRIDGE_WHISPER_DEVICE", "").strip().lower()
+    compute = os.environ.get("STT_BRIDGE_WHISPER_COMPUTE", "").strip()
+    if not device:
+        device = "cuda" if whisper_cuda_available() else "cpu"
+    if not compute:
+        compute = "float16" if device == "cuda" else "int8"
+    _device = f"{device} ({compute})"
+    return WhisperModel(MODEL, device=device, compute_type=compute)
 
 
 def load_model():
@@ -223,10 +280,13 @@ def load_model():
     if _model is not None:
         return _model
     started = time.perf_counter()
-    log.info("loading %s", MODEL)
-    from mlx_audio.stt import load
+    log.info("loading %s (%s)", MODEL, backend_name())
+    if backend_name() == "faster-whisper":
+        _model = load_whisper_model()
+    else:
+        from mlx_audio.stt import load
 
-    _model = load(MODEL)
+        _model = load(MODEL)
     _last_activity = time.time()
     caps = capabilities(_model)
     log.info(
@@ -243,19 +303,70 @@ def load_model():
 
 
 def free_model(reason: str) -> None:
-    global _model
+    global _model, _device
     _model = None
+    _device = None
     gc.collect()
-    try:
-        import mlx.core as mx
+    if backend_name() != "faster-whisper":
+        try:
+            import mlx.core as mx
 
-        mx.clear_cache()
-    except Exception:
-        pass
+            mx.clear_cache()
+        except Exception:
+            pass
     log.info("released weights (%s)", reason)
 
 
+def transcribe_whisper(path: str, language: str, mode: str, hotwords: list[str]):
+    model = load_model()
+    started = time.perf_counter()
+    segments, info = model.transcribe(
+        path,
+        language=None if language == "auto" else language,
+        beam_size=5,
+        word_timestamps=True,
+        vad_filter=True,
+        condition_on_previous_text=False,
+        initial_prompt=", ".join(hotwords) if hotwords else None,
+    )
+    collected = []
+    texts = []
+    for segment in segments:
+        words = [
+            {"word": word.word, "start": float(word.start), "end": float(word.end)}
+            for word in (getattr(segment, "words", None) or [])
+        ]
+        text = (segment.text or "").strip()
+        collected.append(
+            {
+                "text": text,
+                "start": float(segment.start),
+                "end": float(segment.end),
+                "words": words,
+            }
+        )
+        if text:
+            texts.append(text)
+    result = SimpleNamespace(
+        text=" ".join(texts),
+        language=getattr(info, "language", None) or language,
+        segments=collected,
+    )
+    log.info(
+        "transcribed %s in %.1fs (backend=faster-whisper lang=%s mode=%s)",
+        Path(path).name,
+        time.perf_counter() - started,
+        language,
+        mode,
+    )
+    notes = ["faster-whisper has no verbatim mode"] if mode == "verbatim" else []
+    channel = to_channel(result, language, audio_duration(path))
+    return channel, notes
+
+
 def transcribe(path: str, language: str, mode: str, hotwords: list[str] | None = None):
+    if backend_name() == "faster-whisper":
+        return transcribe_whisper(path, language, mode, hotwords or [])
     model = load_model()
     caps = capabilities(model)
     kwargs, notes = build_generate_kwargs(caps, language, mode, hotwords or [])
@@ -649,6 +760,7 @@ def health():
                 if enabled
             ],
             "warm": WARM_MODE,
+            "backend": backend_name(),
             "device": device_name(),
             "capabilities": _capabilities if _model is not None else None,
         }

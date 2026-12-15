@@ -1,59 +1,345 @@
 {
-  "version": 1,
+  "version": 2,
   "models": [
     {
       "id": "CohereLabs/cohere-transcribe-2.0",
       "label": "Cohere Transcribe 2.0",
       "family": "Cohere",
       "size": "2.1B",
-      "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
-      "tags": ["word timings", "verbatim/clean", "code-switching"],
-      "note": "Best accuracy per benchmark on multilingual meeting audio."
+      "languages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "tags": [
+        "word timings",
+        "verbatim/clean",
+        "code-switching"
+      ],
+      "note": "Best accuracy per benchmark on multilingual meeting audio.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
     },
     {
       "id": "CohereLabs/cohere-transcribe-2.0-nano",
       "label": "Cohere Transcribe 2.0 Nano",
       "family": "Cohere",
       "size": "450M",
-      "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
-      "tags": ["word timings", "verbatim/clean", "fast"],
-      "note": "Roughly 4x faster than the 2.1B, at the cost of insertions on hard audio."
+      "languages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "tags": [
+        "word timings",
+        "verbatim/clean",
+        "fast"
+      ],
+      "note": "Roughly 4x faster than the 2.1B, at the cost of insertions on hard audio.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
     },
     {
       "id": "mlx-community/Qwen3-ASR-1.7B-8bit",
       "label": "Qwen3-ASR 1.7B",
       "family": "Qwen",
       "size": "1.7B 8-bit",
-      "languages": ["zh", "en", "de", "es", "fr", "it", "pt", "ru", "ko", "ja", "yue"],
-      "tags": ["hotwords", "multilingual"],
-      "note": "Supports vocabulary biasing through hotwords."
+      "languages": [
+        "zh",
+        "en",
+        "de",
+        "es",
+        "fr",
+        "it",
+        "pt",
+        "ru",
+        "ko",
+        "ja",
+        "yue"
+      ],
+      "tags": [
+        "hotwords",
+        "multilingual"
+      ],
+      "note": "Supports vocabulary biasing through hotwords.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
     },
     {
       "id": "mlx-community/Qwen3-ASR-0.6B-8bit",
       "label": "Qwen3-ASR 0.6B",
       "family": "Qwen",
       "size": "0.6B 8-bit",
-      "languages": ["zh", "en", "de", "es", "fr", "it", "pt", "ru", "ko", "ja", "yue"],
-      "tags": ["hotwords", "fast"],
-      "note": "Smaller Qwen3-ASR; good when memory is tight."
+      "languages": [
+        "zh",
+        "en",
+        "de",
+        "es",
+        "fr",
+        "it",
+        "pt",
+        "ru",
+        "ko",
+        "ja",
+        "yue"
+      ],
+      "tags": [
+        "hotwords",
+        "fast"
+      ],
+      "note": "Smaller Qwen3-ASR; good when memory is tight.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
     },
     {
       "id": "mlx-community/parakeet-tdt-0.6b-v3",
       "label": "Parakeet TDT 0.6B v3",
       "family": "NVIDIA",
       "size": "0.6B",
-      "languages": ["bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"],
-      "tags": ["fast", "european"],
-      "note": "Automatic language detection, no word timings."
+      "languages": [
+        "bg",
+        "cs",
+        "da",
+        "de",
+        "el",
+        "en",
+        "es",
+        "et",
+        "fi",
+        "fr",
+        "hr",
+        "hu",
+        "it",
+        "lt",
+        "lv",
+        "mt",
+        "nl",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "sv",
+        "uk"
+      ],
+      "tags": [
+        "fast",
+        "european"
+      ],
+      "note": "Automatic language detection, no word timings.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
     },
     {
       "id": "mlx-community/whisper-large-v3-turbo-asr-fp16",
       "label": "Whisper Large v3 Turbo",
       "family": "OpenAI",
       "size": "809M",
-      "languages": ["multilingual"],
-      "tags": ["segment timings", "robust"],
-      "note": "Wide language coverage; slower than the others on Apple silicon."
+      "languages": [
+        "multilingual"
+      ],
+      "tags": [
+        "segment timings",
+        "robust"
+      ],
+      "note": "Wide language coverage; slower than the others on Apple silicon.",
+      "platforms": [
+        "macos",
+        "linux"
+      ]
+    },
+    {
+      "family": "OpenAI",
+      "id": "Systran/faster-whisper-large-v3",
+      "label": "Whisper Large v3 (CTranslate2)",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "nl",
+        "pl",
+        "ru",
+        "ja",
+        "ko",
+        "zh",
+        "ar",
+        "hi",
+        "tr",
+        "uk",
+        "vi",
+        "sv",
+        "da",
+        "no",
+        "fi",
+        "cs",
+        "el"
+      ],
+      "note": "Full Whisper accuracy on CPU or an NVIDIA GPU through CTranslate2.",
+      "size": "1.5B",
+      "tags": [
+        "word timings",
+        "CTranslate2",
+        "Windows"
+      ],
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "family": "OpenAI",
+      "id": "deepdml/faster-whisper-large-v3-turbo-ct2",
+      "label": "Whisper Large v3 Turbo (CTranslate2)",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "nl",
+        "pl",
+        "ru",
+        "ja",
+        "ko",
+        "zh",
+        "ar",
+        "hi",
+        "tr",
+        "uk",
+        "vi",
+        "sv",
+        "da",
+        "no",
+        "fi",
+        "cs",
+        "el"
+      ],
+      "note": "About four times faster than large-v3 with a small accuracy cost.",
+      "size": "809M",
+      "tags": [
+        "word timings",
+        "CTranslate2",
+        "Windows"
+      ],
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "family": "OpenAI",
+      "id": "Systran/faster-whisper-medium",
+      "label": "Whisper Medium (CTranslate2)",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "nl",
+        "pl",
+        "ru",
+        "ja",
+        "ko",
+        "zh",
+        "ar",
+        "hi",
+        "tr",
+        "uk",
+        "vi",
+        "sv",
+        "da",
+        "no",
+        "fi",
+        "cs",
+        "el"
+      ],
+      "note": "Balanced choice for machines without a dedicated GPU.",
+      "size": "769M",
+      "tags": [
+        "word timings",
+        "CTranslate2",
+        "Windows"
+      ],
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "family": "OpenAI",
+      "id": "Systran/faster-whisper-small",
+      "label": "Whisper Small (CTranslate2)",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "nl",
+        "pl",
+        "ru",
+        "ja",
+        "ko",
+        "zh",
+        "ar",
+        "hi",
+        "tr",
+        "uk",
+        "vi",
+        "sv",
+        "da",
+        "no",
+        "fi",
+        "cs",
+        "el"
+      ],
+      "note": "Fast and light, useful for drafts on older hardware.",
+      "size": "244M",
+      "tags": [
+        "word timings",
+        "CTranslate2",
+        "Windows"
+      ],
+      "platforms": [
+        "windows"
+      ]
     }
   ]
 }

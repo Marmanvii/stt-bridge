@@ -9,12 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const DEPS: &[&str] = &[
-    "mlx-audio",
     "fastapi",
     "uvicorn[standard]",
     "python-multipart",
+    "numpy",
+    "miniaudio",
 ];
 /// MLX ships Linux wheels for CUDA and CPU; macOS wheels are Metal-only.
+/// Windows has no MLX, so the engine runs CTranslate2 models through
+/// faster-whisper there.
 fn platform_deps() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
@@ -29,7 +32,15 @@ fn platform_deps() -> Vec<String> {
         }
         vec!["mlx[cpu]".to_string()]
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        vec!["mlx-audio".to_string()]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        vec!["faster-whisper".to_string()]
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
@@ -460,6 +471,7 @@ impl Worker {
             return Ok(());
         }
 
+        #[cfg(target_os = "linux")]
         if python.exists() && backend_changed {
             self.push_log(format!("python backend changed to {}", deps.join(" ")));
             let _ = self.run_setup(
@@ -488,7 +500,7 @@ impl Worker {
             }
         }
 
-        self.set_phase("Installing mlx-audio (a few minutes)…");
+        self.set_phase("Installing the Python engine (a few minutes)…");
         if !deps.is_empty() {
             self.push_log(format!("python backend: {}", deps.join(" ")));
         }
@@ -504,8 +516,8 @@ impl Worker {
                 anyhow::bail!("cancelled");
             }
             self.run_setup(
-                Command::new(venv.join("bin/pip"))
-                    .arg("install")
+                Command::new(&python)
+                    .args(["-m", "pip", "install"])
                     .args(DEPS)
                     .args(&deps),
             )?;
@@ -597,9 +609,14 @@ impl Worker {
     }
 
     fn deps_ok(&self, python: &Path) -> bool {
+        let check = if cfg!(target_os = "windows") {
+            "import faster_whisper, fastapi, uvicorn, multipart, numpy, miniaudio"
+        } else {
+            "import mlx_audio, fastapi, uvicorn, multipart, numpy, miniaudio"
+        };
         Command::new(python)
             .arg("-c")
-            .arg("import mlx_audio, fastapi, uvicorn, multipart")
+            .arg(check)
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
@@ -644,7 +661,11 @@ fn flag(enabled: bool) -> &'static str {
 }
 
 pub fn venv_python() -> PathBuf {
-    data_dir().join("venv/bin/python")
+    if cfg!(target_os = "windows") {
+        data_dir().join("venv/Scripts/python.exe")
+    } else {
+        data_dir().join("venv/bin/python")
+    }
 }
 
 pub fn log_path() -> PathBuf {

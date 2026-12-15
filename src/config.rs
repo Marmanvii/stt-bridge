@@ -13,6 +13,33 @@ pub struct ModelEntry {
     pub languages: Vec<String>,
     pub tags: Vec<String>,
     pub note: String,
+    /// Operating systems this checkpoint can run on; empty means every one.
+    pub platforms: Vec<String>,
+}
+
+/// Registry name for the OS this build runs on.
+pub fn current_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+fn runs_here(entry: &ModelEntry) -> bool {
+    entry.platforms.is_empty() || entry.platforms.iter().any(|name| name == current_platform())
+}
+
+/// Default checkpoint for a fresh install: MLX needs Apple silicon or Linux,
+/// Windows runs CTranslate2 models through faster-whisper.
+pub fn default_model() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Systran/faster-whisper-large-v3"
+    } else {
+        "CohereLabs/cohere-transcribe-2.0"
+    }
 }
 
 #[derive(Deserialize)]
@@ -26,6 +53,7 @@ pub fn registry() -> Vec<ModelEntry> {
     let mut entries: Vec<ModelEntry> = serde_json::from_str::<Registry>(BUNDLED_REGISTRY)
         .map(|registry| registry.models)
         .unwrap_or_default();
+    entries.retain(runs_here);
 
     let user_path = data_dir().join("models.json");
     if let Ok(raw) = std::fs::read_to_string(&user_path) {
@@ -41,6 +69,7 @@ pub fn registry() -> Vec<ModelEntry> {
             Err(err) => eprintln!("models.json ignored ({err})"),
         }
     }
+    entries.retain(runs_here);
     entries
 }
 
@@ -110,7 +139,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            model: "CohereLabs/cohere-transcribe-2.0".to_string(),
+            model: default_model().to_string(),
             port: 8477,
             idle_secs: 300,
             transcript_mode: "clean".to_string(),
@@ -178,6 +207,16 @@ fn platform_dir(name: &str) -> PathBuf {
     if cfg!(target_os = "macos") {
         let home = std::env::var("HOME").unwrap_or_default();
         PathBuf::from(format!("{home}/Library/Application Support/{name}"))
+    } else if cfg!(target_os = "windows") {
+        let base = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .unwrap_or_else(|_| {
+                format!(
+                    "{}/AppData/Local",
+                    std::env::var("USERPROFILE").unwrap_or_default()
+                )
+            });
+        PathBuf::from(base).join(name)
     } else {
         let base = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
             format!("{}/.local/share", std::env::var("HOME").unwrap_or_default())
@@ -386,4 +425,26 @@ mod tests {
         assert_eq!(ids.len(), entries.len(), "duplicate ids in models.json");
         assert!(entries.iter().all(|entry| !entry.family.is_empty()));
     }
+
+    #[test]
+    fn platform_filter_keeps_the_current_os_only() {
+        let windows_only = ModelEntry {
+            platforms: vec!["windows".to_string()],
+            ..Default::default()
+        };
+        let everywhere = ModelEntry::default();
+        assert_eq!(runs_here(&windows_only), current_platform() == "windows");
+        assert!(runs_here(&everywhere));
+    }
+
+    #[test]
+    fn bundled_registry_lists_only_models_that_run_here() {
+        let entries = registry();
+        let windows_only = entries
+            .iter()
+            .any(|entry| entry.platforms == vec!["windows".to_string()]);
+        assert_eq!(windows_only, current_platform() == "windows");
+        assert!(entries.iter().any(|entry| entry.id == default_model()));
+    }
+
 }
