@@ -1,4 +1,5 @@
 use crate::config::{data_dir, Config};
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -84,6 +85,14 @@ pub enum Cmd {
     Shutdown,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DownloadProgress {
+    pub downloaded: u64,
+    pub total: u64,
+    #[serde(default)]
+    pub file: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Status {
     pub running: bool,
@@ -92,6 +101,7 @@ pub struct Status {
     pub phase: String,
     pub error: Option<String>,
     pub capabilities: Option<String>,
+    pub download: Option<DownloadProgress>,
     pub log: Vec<String>,
 }
 
@@ -267,6 +277,7 @@ impl Worker {
             status.error = None;
             status.running = false;
             status.loaded = false;
+            status.download = None;
         });
 
         if let Err(err) = self.ensure_env(&config.clone()) {
@@ -346,6 +357,7 @@ impl Worker {
             status.loaded = false;
             status.idle_secs = None;
             status.capabilities = None;
+            status.download = None;
         });
         self.set_phase("Stopped");
     }
@@ -356,6 +368,7 @@ impl Worker {
             status.error = Some(message.to_string());
             status.running = false;
             status.phase = "Error".to_string();
+            status.download = None;
         });
     }
 
@@ -436,6 +449,14 @@ impl Worker {
         let backend_changed = recorded.trim() != deps.join(" ");
 
         if python.exists() && self.deps_ok(&python) && !backend_changed {
+            if let Err(err) = self.prepare_model(&python, &dir, &config.model) {
+                if self.abort.load(Ordering::Relaxed) || err.to_string().contains("cancelled") {
+                    anyhow::bail!("cancelled");
+                }
+                self.push_log(format!(
+                    "model pre-download failed (continues on first use): {err}"
+                ));
+            }
             return Ok(());
         }
 
@@ -491,12 +512,7 @@ impl Worker {
         }
         std::fs::write(&marker, deps.join(" ")).ok();
 
-        self.set_phase("Downloading model…");
-        self.push_log(format!("pre-downloading {}", config.model));
-        let literal = serde_json::to_string(&config.model)?;
-        let script =
-            format!("from huggingface_hub import snapshot_download; snapshot_download({literal})");
-        if let Err(err) = self.run_setup(Command::new(&python).args(["-c", &script])) {
+        if let Err(err) = self.prepare_model(&python, &dir, &config.model) {
             if self.abort.load(Ordering::Relaxed) || err.to_string().contains("cancelled") {
                 anyhow::bail!("cancelled");
             }
@@ -507,6 +523,78 @@ impl Worker {
 
         anyhow::ensure!(self.deps_ok(&python), "python environment incomplete");
         Ok(())
+    }
+
+    /// Downloads the selected model ahead of time when it is not already in the
+    /// local cache, keeping `status.download` updated for progress bars.
+    fn prepare_model(&mut self, python: &Path, dir: &Path, model: &str) -> anyhow::Result<()> {
+        let ready = dir.join("models-ready.txt");
+        if list_contains(&ready, model) {
+            return Ok(());
+        }
+        if !model.contains('/') || model.starts_with('.') || Path::new(model).is_absolute() {
+            return Ok(());
+        }
+        self.set_phase("Downloading model…");
+        self.push_log(format!("pre-downloading {model}"));
+        let script = dir.join("download.py");
+        std::fs::write(&script, include_str!("download.py"))?;
+        let progress = dir.join("download-progress.json");
+        let result = self.run_download(python, &script, model, &progress);
+        self.mutate(|status| status.download = None);
+        let _ = std::fs::remove_file(&progress);
+        let _ = std::fs::remove_file(dir.join("download-progress.tmp"));
+        result?;
+        append_line(&ready, model);
+        Ok(())
+    }
+
+    fn run_download(
+        &mut self,
+        python: &Path,
+        script: &Path,
+        model: &str,
+        progress_path: &Path,
+    ) -> anyhow::Result<()> {
+        let _ = std::fs::remove_file(progress_path);
+        let mut child = Command::new(python)
+            .arg(script)
+            .arg(model)
+            .arg(progress_path)
+            .spawn()?;
+        loop {
+            if self.abort.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                anyhow::bail!("cancelled");
+            }
+            match self.rx.try_recv() {
+                Ok(Cmd::Shutdown) | Ok(Cmd::Stop) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    self.abort.store(true, Ordering::Relaxed);
+                    anyhow::bail!("cancelled");
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    anyhow::bail!("cancelled");
+                }
+            }
+            if let Ok(text) = std::fs::read_to_string(progress_path) {
+                if let Ok(download) = serde_json::from_str::<DownloadProgress>(&text) {
+                    self.mutate(|status| status.download = Some(download));
+                }
+            }
+            match child.try_wait()? {
+                Some(status) => {
+                    anyhow::ensure!(status.success(), "download command failed: {status}");
+                    return Ok(());
+                }
+                None => std::thread::sleep(Duration::from_millis(150)),
+            }
+        }
     }
 
     fn deps_ok(&self, python: &Path) -> bool {
@@ -525,16 +613,25 @@ fn record_model(dir: &Path, model: &str) {
     if !model.contains('/') || model.starts_with('.') || Path::new(model).is_absolute() {
         return;
     }
-    let path = dir.join("models-used.txt");
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    if existing.lines().any(|line| line == model) {
+    append_line(&dir.join("models-used.txt"), model);
+}
+
+fn list_contains(path: &Path, value: &str) -> bool {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().any(|line| line == value))
+        .unwrap_or(false)
+}
+
+fn append_line(path: &Path, value: &str) {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    if existing.lines().any(|line| line == value) {
         return;
     }
     let mut text = existing;
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(model);
+    text.push_str(value);
     text.push('\n');
     let _ = std::fs::write(path, text);
 }
