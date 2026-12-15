@@ -8,9 +8,8 @@
 pub mod app;
 pub mod config;
 pub mod supervisor;
+pub mod uninstall;
 #[cfg(feature = "app")]
 pub mod tray;
-#[cfg(feature = "app")]
-pub mod uninstall;
 #[cfg(feature = "app")]
 pub mod updates;

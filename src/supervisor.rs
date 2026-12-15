@@ -537,8 +537,7 @@ impl Worker {
         }
         self.set_phase("Downloading model…");
         self.push_log(format!("pre-downloading {model}"));
-        let script = dir.join("download.py");
-        std::fs::write(&script, include_str!("download.py"))?;
+        let script = downloader_script()?;
         let progress = dir.join("download-progress.json");
         let result = self.run_download(python, &script, model, &progress);
         self.mutate(|status| status.download = None);
@@ -657,6 +656,15 @@ pub fn ensure_bridge_script() -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("bridge.py");
     std::fs::write(&path, include_str!("bridge.py"))?;
+    Ok(path)
+}
+
+/// Writes the embedded model downloader and returns its path.
+pub fn downloader_script() -> anyhow::Result<PathBuf> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("download.py");
+    std::fs::write(&path, include_str!("download.py"))?;
     Ok(path)
 }
 
