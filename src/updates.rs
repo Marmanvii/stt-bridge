@@ -221,6 +221,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn the_swap_replaces_the_bundle_in_place() {
         let root = std::env::temp_dir().join(format!("sttb-swap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

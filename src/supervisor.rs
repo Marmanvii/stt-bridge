@@ -140,6 +140,12 @@ impl Supervisor {
     }
 }
 
+impl Default for Supervisor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.shutdown();

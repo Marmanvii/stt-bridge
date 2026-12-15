@@ -161,6 +161,20 @@ migrated on load: `anarlog_db` and `prewarm` become the `warm` block, and
 `force_language` becomes `language`. The old `CohereSTT` support directory is
 renamed to `STTBridge`, keeping the venv and downloaded weights.
 
+## As a library
+
+Other clients can embed the engine management without the egui window, tray,
+updater or uninstaller. Disable the default `app` feature to get only the
+config, model registry and sidecar supervisor:
+
+```toml
+stt-bridge = { git = "https://github.com/Marmanvii/stt-bridge", rev = "...", default-features = false }
+```
+
+`Config::load`, `registry()` and `Supervisor` then share the same config,
+venv, `bridge.py` and model cache as the standalone app. The default `app`
+feature keeps building the desktop app and the `stt-bridge` binary.
+
 ## Development
 
 ```bash

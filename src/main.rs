@@ -1,12 +1,6 @@
-mod app;
-mod config;
-mod supervisor;
-mod tray;
-mod uninstall;
-mod updates;
-
 use anyhow::Context;
 use eframe::egui;
+use stt_bridge::{app, config};
 
 fn main() -> anyhow::Result<()> {
     // First run: nobody knows the tray icon exists yet, so open the window.
