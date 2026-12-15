@@ -271,8 +271,17 @@ def load_whisper_model():
         device = "cuda" if whisper_cuda_available() else "cpu"
     if not compute:
         compute = "float16" if device == "cuda" else "int8"
+    try:
+        model = WhisperModel(MODEL, device=device, compute_type=compute)
+    except Exception as exc:
+        if device != "cuda":
+            raise
+        # A driver with CUDA devices but no cuBLAS/cuDNN libraries fails here.
+        log.warning("cuda load failed (%s); falling back to cpu int8", exc)
+        device, compute = "cpu", "int8"
+        model = WhisperModel(MODEL, device=device, compute_type=compute)
     _device = f"{device} ({compute})"
-    return WhisperModel(MODEL, device=device, compute_type=compute)
+    return model
 
 
 def load_model():

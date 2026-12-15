@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def stub_modules():
-    calls = {"init": [], "transcribe": []}
+    calls = {"init": [], "transcribe": [], "fail_cuda": False}
 
     class Word:
         def __init__(self, word, start, end):
@@ -33,6 +33,8 @@ def stub_modules():
     class FakeModel:
         def __init__(self, model, device, compute_type):
             calls["init"].append((model, device, compute_type))
+            if calls.get("fail_cuda") and device == "cuda":
+                raise RuntimeError("cublas not found")
 
         def transcribe(self, path, **kwargs):
             calls["transcribe"].append(kwargs)
@@ -126,6 +128,19 @@ def test_cuda_is_chosen_when_available():
     bridge.free_model("test")
     bridge.load_model()
     assert calls["init"][-1][1:] == ("cuda", "float16")
+    ct2.get_cuda_device_count = lambda: 0
+
+
+def test_cuda_load_failure_falls_back_to_cpu():
+    calls, ct2 = stub_modules()
+    bridge = load_bridge()
+    ct2.get_cuda_device_count = lambda: 1
+    calls["fail_cuda"] = True
+    bridge.free_model("test")
+    bridge.load_model()
+    assert calls["init"][-1][1:] == ("cpu", "int8")
+    assert bridge.device_name() == "cpu (int8)"
+    calls["fail_cuda"] = False
     ct2.get_cuda_device_count = lambda: 0
 
 
