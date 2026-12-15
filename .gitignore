@@ -3,3 +3,4 @@
 *.app
 # macOS bundle built by scripts/make-app.sh
 dist/
+__pycache__/
