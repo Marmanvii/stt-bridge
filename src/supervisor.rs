@@ -474,12 +474,14 @@ impl Worker {
         #[cfg(target_os = "linux")]
         if python.exists() && backend_changed {
             self.push_log(format!("python backend changed to {}", deps.join(" ")));
-            let _ = self.run_setup(
-                Command::new("uv")
-                    .args(["pip", "uninstall", "--python"])
-                    .arg(&python)
-                    .args(["mlx-cpu", "mlx-cuda-12", "mlx-cuda-13"]),
-            );
+            if let Some(uv) = find_uv() {
+                let _ = self.run_setup(
+                    Command::new(uv)
+                        .args(["pip", "uninstall", "--python"])
+                        .arg(&python)
+                        .args(["mlx-cpu", "mlx-cuda-12", "mlx-cuda-13"]),
+                );
+            }
         }
 
         self.push_log("setting up Python environment (first run only)".to_string());
@@ -487,16 +489,30 @@ impl Worker {
 
         if !python.exists() {
             self.set_phase("Creating virtualenv…");
-            let uv_ok = self
-                .run_setup(
-                    Command::new("uv")
-                        .args(["venv", "--python", "3.11"])
-                        .arg(&venv),
-                )
-                .is_ok();
+            let uv = find_uv();
+            let uv_ok = match &uv {
+                Some(uv) => self
+                    .run_setup(
+                        Command::new(uv)
+                            .args(["venv", "--python", "3.11"])
+                            .arg(&venv),
+                    )
+                    .is_ok(),
+                None => false,
+            };
             if !uv_ok {
-                self.push_log("uv unavailable — falling back to python3 -m venv".to_string());
-                self.run_setup(Command::new("python3").arg("-m").arg("venv").arg(&venv))?;
+                let (python_exe, prefix) = find_python().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "uv or python3 is required to set up the local engine environment"
+                    )
+                })?;
+                self.push_log(format!(
+                    "uv unavailable — falling back to {} -m venv",
+                    python_exe.display()
+                ));
+                let mut command = Command::new(&python_exe);
+                command.args(&prefix).arg("-m").arg("venv").arg(&venv);
+                self.run_setup(&mut command)?;
             }
         }
 
@@ -504,13 +520,16 @@ impl Worker {
         if !deps.is_empty() {
             self.push_log(format!("python backend: {}", deps.join(" ")));
         }
-        let uv_install = self.run_setup(
-            Command::new("uv")
-                .args(["pip", "install", "--python"])
-                .arg(&python)
-                .args(DEPS)
-                .args(&deps),
-        );
+        let uv_install = match find_uv() {
+            Some(uv) => self.run_setup(
+                Command::new(uv)
+                    .args(["pip", "install", "--python"])
+                    .arg(&python)
+                    .args(DEPS)
+                    .args(&deps),
+            ),
+            None => anyhow::Result::Err(anyhow::anyhow!("uv not found")),
+        };
         if uv_install.is_err() {
             if self.abort.load(Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
@@ -621,6 +640,93 @@ impl Worker {
             .map(|s| s.success())
             .unwrap_or(false)
     }
+}
+
+/// A program shipped next to the app: `uv.exe` in the Windows zip, `uv` in
+/// the Linux tarball and AppImage.
+fn bundled_program(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let file = if cfg!(target_os = "windows") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    for folder in [
+        dir.to_path_buf(),
+        dir.join("tools"),
+        dir.join("bin"),
+        dir.join("usr/bin"),
+    ] {
+        let candidate = folder.join(&file);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn runs(program: &Path, prefix: &[&str]) -> bool {
+    Command::new(program)
+        .args(prefix)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// uv from the bundle, PATH, or the places its installers use.
+fn find_uv() -> Option<PathBuf> {
+    if let Some(path) = bundled_program("uv") {
+        return Some(path);
+    }
+    if runs(Path::new("uv"), &[]) {
+        return Some(PathBuf::from("uv"));
+    }
+    let mut candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/opt/homebrew/bin/uv"),
+        PathBuf::from("/usr/local/bin/uv"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(&home).join(".local/bin/uv"));
+        candidates.push(PathBuf::from(&home).join(".cargo/bin/uv"));
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        candidates.push(PathBuf::from(&profile).join(".local/bin/uv.exe"));
+        candidates.push(PathBuf::from(&profile).join(".cargo/bin/uv.exe"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("Programs/uv/uv.exe"));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// A Python 3 launcher and the arguments it needs before `-m`. Windows often
+/// has `py` or `python` rather than `python3`.
+fn find_python() -> Option<(PathBuf, Vec<&'static str>)> {
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "windows") {
+        &[("python3", &[]), ("python", &[]), ("py", &["-3"])]
+    } else {
+        &[("python3", &[]), ("python", &[])]
+    };
+    for (name, prefix) in candidates {
+        if runs(Path::new(name), prefix) {
+            return Some((PathBuf::from(name), prefix.to_vec()));
+        }
+    }
+    for extra in [
+        "/usr/bin/python3",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+    ] {
+        if Path::new(extra).is_file() {
+            return Some((PathBuf::from(extra), Vec::new()));
+        }
+    }
+    None
 }
 
 /// Remember which checkpoints this app downloaded, so uninstall can offer to
