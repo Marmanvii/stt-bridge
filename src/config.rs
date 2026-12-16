@@ -15,6 +15,10 @@ pub struct ModelEntry {
     pub note: String,
     /// Operating systems this checkpoint can run on; empty means every one.
     pub platforms: Vec<String>,
+    /// Runtime that loads this checkpoint; empty means the platform default.
+    pub backend: String,
+    /// Files a non-bridge backend needs, relative to the repository root.
+    pub files: Vec<String>,
 }
 
 /// Registry name for the OS this build runs on.

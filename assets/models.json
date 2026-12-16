@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "models": [
     {
       "id": "CohereLabs/cohere-transcribe-2.0",
@@ -339,6 +339,42 @@
       ],
       "platforms": [
         "windows"
+      ]
+    },
+    {
+      "family": "Cohere",
+      "id": "ggml-org/cohere-transcribe-2.0-GGUF",
+      "label": "Cohere Transcribe 2.0 (llama.cpp)",
+      "languages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ],
+      "note": "Cohere's 2B model through llama.cpp. No word timings; clean and verbatim modes.",
+      "size": "2B",
+      "tags": [
+        "llama.cpp",
+        "Windows",
+        "clean/verbatim"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "backend": "llama.cpp",
+      "files": [
+        "cohere-transcribe-2.0-Q8_0.gguf",
+        "mmproj-cohere-transcribe-2.0-Q8_0.gguf"
       ]
     }
   ]
