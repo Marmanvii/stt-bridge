@@ -101,6 +101,14 @@ _last_activity = 0.0
 _inflight = 0
 _lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+DIARIZER_MODEL = os.environ.get(
+    "STT_BRIDGE_DIARIZER_MODEL",
+    "mlx-community/diar_streaming_sortformer_4spk-v2.1-fp16",
+)
+_diarizer = None
+_diarizer_error: str | None = None
+_diarizer_session: str | None = None
+_diarizer_state = None
 
 # --- capabilities ----------------------------------------------------------
 
@@ -216,6 +224,7 @@ class Segment:
     start: float
     end: float
     words: list[Word] = field(default_factory=list)
+    speaker: int | None = None
 
 
 @dataclass
@@ -328,8 +337,197 @@ def free_model(reason: str) -> None:
     global _model, _device
     _model = None
     _device = None
+    free_diarizer()
     release_buffers()
     log.info("released weights (%s)", reason)
+
+
+def free_diarizer() -> None:
+    global _diarizer, _diarizer_error, _diarizer_session, _diarizer_state
+    if _diarizer is not None:
+        log.info("released diarizer")
+    _diarizer = None
+    _diarizer_error = None
+    _diarizer_session = None
+    _diarizer_state = None
+
+
+def load_diarizer():
+    global _diarizer, _diarizer_error
+    if _diarizer is not None:
+        return _diarizer
+    if backend_name() == "faster-whisper":
+        raise RuntimeError("local diarization needs the MLX backend")
+    if _diarizer_error:
+        raise RuntimeError(_diarizer_error)
+    try:
+        started = time.perf_counter()
+        log.info("loading diarizer %s", DIARIZER_MODEL)
+        from mlx_audio.vad import load as load_vad
+
+        _diarizer = load_vad(DIARIZER_MODEL)
+        log.info("loaded diarizer in %.1fs", time.perf_counter() - started)
+        return _diarizer
+    except Exception as exc:
+        _diarizer_error = str(exc)
+        raise
+
+
+def read_mono_wave(path: str):
+    import numpy as np
+
+    try:
+        with wave.open(path, "rb") as handle:
+            channels = handle.getnchannels()
+            rate = handle.getframerate()
+            width = handle.getsampwidth()
+            if width != 2 or rate != 16_000:
+                return None
+            raw = handle.readframes(handle.getnframes())
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if channels > 1:
+            samples = samples.reshape(-1, channels).mean(axis=1)
+        return samples
+    except Exception as exc:
+        log.warning("could not read audio for diarization: %s", exc)
+        return None
+
+
+def diarize_path(path: str, session: str = "") -> list[tuple[float, float, int]]:
+    """Stream a clip through Sortformer and return local speaker segments."""
+    global _diarizer_session, _diarizer_state
+
+    samples = read_mono_wave(path)
+    if samples is None or len(samples) == 0:
+        return []
+    model = load_diarizer()
+    proc = model._processor_config
+    frames = model.config.fc_encoder_config
+    frame_duration = (proc.hop_length * frames.subsampling_factor) / proc.sampling_rate
+    session = (session or "default")[:128]
+    if session != _diarizer_session or _diarizer_state is None:
+        _diarizer_session = session
+        _diarizer_state = model.init_streaming_state()
+    state = _diarizer_state
+    base = state.frames_processed * frame_duration
+    duration = len(samples) / 16_000
+    ranges: list[tuple[float, float, int]] = []
+    step = 8 * 16_000
+    for offset in range(0, len(samples), step):
+        chunk = samples[offset : offset + step]
+        if len(chunk) < 1600:
+            import numpy as np
+
+            chunk = np.pad(chunk, (0, 1600 - len(chunk)))
+        output, state = model.feed(
+            chunk,
+            state,
+            sample_rate=16_000,
+            threshold=0.5,
+            min_duration=0.08,
+            merge_gap=0.16,
+        )
+        for segment in output.segments:
+            start = max(0.0, segment.start - base)
+            end = min(duration, segment.end - base)
+            if end > start:
+                ranges.append((start, end, int(segment.speaker)))
+    _diarizer_state = state
+    return ranges
+
+
+def _word_speaker(start: float, end: float, ranges) -> int:
+    best_speaker = 0
+    best_overlap = 0.0
+    for left, right, speaker in ranges:
+        overlap = min(end, right) - max(start, left)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_speaker = speaker
+    if best_overlap > 0.0:
+        return best_speaker
+    midpoint = (start + end) / 2.0
+    nearest = min(ranges, key=lambda item: abs((item[0] + item[1]) / 2.0 - midpoint))
+    return nearest[2]
+
+
+def join_words(words: list[Word]) -> str:
+    text = ""
+    for word in words:
+        value = word.text.strip()
+        if not value:
+            continue
+        if not text:
+            text = value
+            continue
+        if value[0] in ",.!?;:%)]}":
+            text += value
+        elif text[-1] in "([{¿¡":
+            text += value
+        else:
+            text += " " + value
+    return text
+
+
+def apply_diarization(channel: Channel, ranges: list[tuple[float, float, int]]) -> Channel:
+    if not ranges:
+        return channel
+    segments: list[Segment] = []
+    for segment in channel.segments:
+        if not segment.words:
+            speaker = _word_speaker(segment.start, segment.end, ranges)
+            segments.append(
+                Segment(
+                    text=segment.text,
+                    start=segment.start,
+                    end=segment.end,
+                    words=segment.words,
+                    speaker=speaker,
+                )
+            )
+            continue
+        groups: list[tuple[int, list[Word]]] = []
+        for word in segment.words:
+            speaker = _word_speaker(word.start, word.end, ranges)
+            if groups and groups[-1][0] == speaker:
+                groups[-1][1].append(word)
+            else:
+                groups.append((speaker, [word]))
+        for speaker, words in groups:
+            text = join_words(words)
+            if not text:
+                continue
+            segments.append(
+                Segment(
+                    text=text,
+                    start=words[0].start,
+                    end=words[-1].end,
+                    words=words,
+                    speaker=speaker,
+                )
+            )
+    channel.segments = segments
+    return channel
+
+
+def transcribe_request(
+    path: str,
+    language: str,
+    mode: str,
+    hotwords: list[str],
+    diarize: bool = False,
+    session: str = "",
+):
+    channel, notes = transcribe(path, language, mode, hotwords)
+    if diarize:
+        try:
+            ranges = diarize_path(path, session)
+        except Exception as exc:
+            log.warning("diarization unavailable: %s", exc)
+            ranges = []
+        if ranges:
+            channel = apply_diarization(channel, ranges)
+    return channel, notes
 
 
 def transcribe_whisper(path: str, language: str, mode: str, hotwords: list[str]):
@@ -718,8 +916,9 @@ def openai_payload(transcription: Transcription, response_format: str):
     if response_format == "text":
         return PlainTextResponse(channel.transcript, headers=headers)
 
-    segments = [
-        {
+    segments = []
+    for index, segment in enumerate(channel.segments):
+        item = {
             "id": index,
             "start": segment.start,
             "end": segment.end,
@@ -729,8 +928,9 @@ def openai_payload(transcription: Transcription, response_format: str):
                 for word in segment.words
             ],
         }
-        for index, segment in enumerate(channel.segments)
-    ]
+        if segment.speaker is not None:
+            item["speaker"] = segment.speaker
+        segments.append(item)
     if response_format in ("", "json") and not segments:
         return JSONResponse({"text": channel.transcript}, headers=headers)
     return JSONResponse(
@@ -795,7 +995,15 @@ def models():
     return {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
 
 
-async def run(request: Request, paths: list[str], language: str, mode: str, hotwords=None) -> Transcription:
+async def run(
+    request: Request,
+    paths: list[str],
+    language: str,
+    mode: str,
+    hotwords=None,
+    diarize: bool = False,
+    session: str = "",
+) -> Transcription:
     global _inflight, _last_activity
     with _lock:
         _inflight += 1
@@ -806,7 +1014,14 @@ async def run(request: Request, paths: list[str], language: str, mode: str, hotw
         notes: list[str] = []
         for path in paths:
             channel, channel_notes = await loop.run_in_executor(
-                _executor, transcribe, path, language, mode, hotwords
+                _executor,
+                transcribe_request,
+                path,
+                language,
+                mode,
+                hotwords,
+                diarize,
+                session,
             )
             channels.append(channel)
             for note in channel_notes:
@@ -861,6 +1076,8 @@ async def deepgram_listen(request: Request):
     mode = MODE_DEFAULT
     if params.get("filler_words", "").lower() in ("true", "1"):
         mode = "verbatim"
+    diarize = params.get("diarize", "").lower() in ("true", "1", "yes", "on")
+    session = str(params.get("session") or "")
 
     suffix = ".wav"
     for needle, ext in (
@@ -909,7 +1126,9 @@ async def deepgram_listen(request: Request):
         hotwords = hotwords_from(
             [params.get("hotwords"), params.get("keywords"), params.get("keyterm")]
         )
-        transcription = await run(request, paths, language, mode, hotwords)
+        transcription = await run(
+            request, paths, language, mode, hotwords, diarize, session
+        )
     except Exception as exc:
         log.exception("listen failed")
         return JSONResponse(
@@ -937,6 +1156,13 @@ async def openai_transcriptions(request: Request):
     language = norm_language(form.get("language"))
     response_format = str(form.get("response_format") or "").strip().lower()
     mode = str(form.get("transcript_mode") or MODE_DEFAULT).strip().lower()
+    diarize = str(form.get("diarize") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    session = str(form.get("session") or "")
     if mode not in ("clean", "verbatim"):
         mode = MODE_DEFAULT
 
@@ -959,7 +1185,15 @@ async def openai_transcriptions(request: Request):
 
     try:
         hotwords = hotwords_from([form.get("hotwords"), form.get("prompt")])
-        transcription = await run(request, [paths[0]], language, mode, hotwords)
+        transcription = await run(
+            request,
+            [paths[0]],
+            language,
+            mode,
+            hotwords,
+            diarize,
+            session,
+        )
     except Exception as exc:
         log.exception("transcription failed")
         return JSONResponse({"error": {"message": str(exc)}}, status_code=500)
