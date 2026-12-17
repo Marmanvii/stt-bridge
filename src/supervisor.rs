@@ -226,6 +226,55 @@ impl Worker {
         }
     }
 
+    /// Uses uv to obtain CPython 3.11, then lets CPython create the venv.
+    /// `uv venv` writes a Windows trampoline that can fail to follow uv's
+    /// managed-Python junction and then cannot launch at all.
+    fn uv_python(&mut self, uv: &Path) -> anyhow::Result<Option<PathBuf>> {
+        if let Some(path) = query_uv_python(uv) {
+            return Ok(Some(path));
+        }
+        let mut install = Command::new(uv);
+        install.args(["python", "install", "3.11"]);
+        self.run_setup(&mut install)?;
+        Ok(query_uv_python(uv))
+    }
+
+    fn create_venv(&mut self, uv: Option<&Path>, venv: &Path) -> anyhow::Result<()> {
+        let mut uv_error = None;
+        if let Some(uv) = uv {
+            match self.uv_python(uv) {
+                Ok(Some(base)) => {
+                    let mut command = Command::new(&base);
+                    command.args(["-m", "venv", "--clear"]).arg(venv);
+                    match self.run_setup(&mut command) {
+                        Ok(()) => return Ok(()),
+                        Err(err) if self.abort.load(Ordering::Relaxed) => return Err(err),
+                        Err(err) => uv_error = Some(err),
+                    }
+                }
+                Ok(None) => uv_error = Some(anyhow::anyhow!("could not find Python 3.11 with uv")),
+                Err(err) if self.abort.load(Ordering::Relaxed) => return Err(err),
+                Err(err) => uv_error = Some(err),
+            }
+        }
+        let Some((python_exe, prefix)) = find_python() else {
+            return match uv_error {
+                Some(err) => Err(err),
+                None => Err(anyhow::anyhow!(
+                    "uv or python3 is required to set up the local engine environment"
+                )),
+            };
+        };
+        self.push_log(format!(
+            "creating virtualenv with {} -m venv",
+            python_exe.display()
+        ));
+        let mut command = Command::new(&python_exe);
+        command.args(&prefix).args(["-m", "venv", "--clear"]).arg(venv);
+        self.run_setup(&mut command)?;
+        Ok(())
+    }
+
     fn mutate(&self, f: impl FnOnce(&mut Status)) {
         if let Ok(mut guard) = self.status.lock() {
             f(&mut guard);
@@ -454,10 +503,16 @@ impl Worker {
         record_model(&dir, &config.model);
 
         let python = venv_python();
+        let venv = dir.join("venv");
         let deps = platform_deps();
         let marker = dir.join("mlx-backend");
         let recorded = std::fs::read_to_string(&marker).unwrap_or_default();
         let backend_changed = recorded.trim() != deps.join(" ");
+
+        if venv.exists() && !python_works(&python) {
+            self.push_log("replacing an unusable Python environment".to_string());
+            std::fs::remove_dir_all(&venv)?;
+        }
 
         if python.exists() && self.deps_ok(&python) && !backend_changed {
             if let Err(err) = self.prepare_model(&python, &dir, &config.model) {
@@ -485,35 +540,10 @@ impl Worker {
         }
 
         self.push_log("setting up Python environment (first run only)".to_string());
-        let venv = dir.join("venv");
 
         if !python.exists() {
             self.set_phase("Creating virtualenv…");
-            let uv = find_uv();
-            let uv_ok = match &uv {
-                Some(uv) => self
-                    .run_setup(
-                        Command::new(uv)
-                            .args(["venv", "--python", "3.11"])
-                            .arg(&venv),
-                    )
-                    .is_ok(),
-                None => false,
-            };
-            if !uv_ok {
-                let (python_exe, prefix) = find_python().ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "uv or python3 is required to set up the local engine environment"
-                    )
-                })?;
-                self.push_log(format!(
-                    "uv unavailable — falling back to {} -m venv",
-                    python_exe.display()
-                ));
-                let mut command = Command::new(&python_exe);
-                command.args(&prefix).arg("-m").arg("venv").arg(&venv);
-                self.run_setup(&mut command)?;
-            }
+            self.create_venv(find_uv().as_deref(), &venv)?;
         }
 
         self.set_phase("Installing the Python engine (a few minutes)…");
@@ -678,6 +708,45 @@ fn runs(program: &Path, prefix: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a virtualenv interpreter actually starts.
+fn python_works(python: &Path) -> bool {
+    Command::new(python)
+        .args(["-c", "import sys"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Asks uv for a CPython 3.11 path, preferring the junction-resolved path.
+fn query_uv_python(uv: &Path) -> Option<PathBuf> {
+    for resolve in [true, false] {
+        let mut command = Command::new(uv);
+        command.args(["python", "find"]);
+        if resolve {
+            command.arg("--resolve-links");
+        }
+        command.arg("3.11");
+        command.stdin(Stdio::null()).stderr(Stdio::null());
+        let Ok(output) = command.output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(line) = text.lines().rev().find(|line| !line.trim().is_empty()) {
+            let path = PathBuf::from(line.trim());
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 /// uv from the bundle, PATH, or the places its installers use.
 fn find_uv() -> Option<PathBuf> {
     if let Some(path) = bundled_program("uv") {
@@ -797,7 +866,8 @@ pub fn downloader_script() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::choose_mlx_extra;
+    use super::{choose_mlx_extra, python_works};
+    use std::path::Path;
 
     #[test]
     fn picks_the_cuda_backend_the_driver_supports() {
@@ -817,5 +887,10 @@ mod tests {
     #[test]
     fn accepts_a_driver_line_without_a_compute_capability() {
         assert_eq!(choose_mlx_extra("555.42.02"), Some("mlx[cuda12]"));
+    }
+
+    #[test]
+    fn a_missing_interpreter_is_not_usable() {
+        assert!(!python_works(Path::new("/no/such/python")));
     }
 }
