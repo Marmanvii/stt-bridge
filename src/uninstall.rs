@@ -12,7 +12,29 @@ pub fn hub_cache() -> PathBuf {
     if let Some(home) = std::env::var_os("HF_HOME") {
         return PathBuf::from(home).join("hub");
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/huggingface/hub")
+    user_home().join(".cache/huggingface/hub")
+}
+
+fn user_home() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = std::env::var_os("USERPROFILE").filter(|dir| !dir.is_empty()) {
+            return PathBuf::from(dir);
+        }
+        if let (Some(drive), Some(path)) = (
+            std::env::var_os("HOMEDRIVE").filter(|dir| !dir.is_empty()),
+            std::env::var_os("HOMEPATH").filter(|dir| !dir.is_empty()),
+        ) {
+            let mut home = PathBuf::from(drive);
+            home.push(path);
+            return home;
+        }
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    }
 }
 
 /// Homebrew keeps receipts for what it installed; deleting the bundle behind its
