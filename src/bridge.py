@@ -311,18 +311,24 @@ def load_model():
     return _model
 
 
+def release_buffers() -> None:
+    """Return freed inference buffers to the OS after a request."""
+    gc.collect()
+    if backend_name() == "faster-whisper":
+        return
+    try:
+        import mlx.core as mx
+
+        mx.clear_cache()
+    except Exception:
+        pass
+
+
 def free_model(reason: str) -> None:
     global _model, _device
     _model = None
     _device = None
-    gc.collect()
-    if backend_name() != "faster-whisper":
-        try:
-            import mlx.core as mx
-
-            mx.clear_cache()
-        except Exception:
-            pass
+    release_buffers()
     log.info("released weights (%s)", reason)
 
 
@@ -628,6 +634,14 @@ async def lifespan(app: FastAPI):
         HOST, PORT, MODEL, IDLE_SECS, WARM_MODE,
         ",".join(n for n, on in (("deepgram", API_DEEPGRAM), ("openai", API_OPENAI)) if on),
     )
+    if backend_name() != "faster-whisper":
+        try:
+            import mlx.core as mx
+
+            if hasattr(mx, "set_cache_limit"):
+                mx.set_cache_limit(256 * 1024 * 1024)
+        except Exception:
+            pass
     threading.Thread(target=monitor, name="idle-monitor", daemon=True).start()
     threading.Thread(target=parent_guard, name="parent-guard", daemon=True).start()
     yield
@@ -809,6 +823,7 @@ async def run(request: Request, paths: list[str], language: str, mode: str, hotw
                 os.unlink(path)
             except OSError:
                 pass
+        release_buffers()
 
 
 def hotwords_from(values) -> list[str]:
