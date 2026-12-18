@@ -144,6 +144,34 @@ def test_cuda_load_failure_falls_back_to_cpu():
     ct2.get_cuda_device_count = lambda: 0
 
 
+def test_cached_model_path_uses_the_local_cache_only():
+    bridge = load_bridge()
+    folder = tempfile.mkdtemp()
+    assert bridge.cached_model_path(folder) == folder
+    calls = []
+
+    fake = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo, **kwargs):
+        calls.append((repo, kwargs))
+        if not kwargs.get("local_files_only"):
+            raise AssertionError("cached_model_path touched the network")
+        return "/cached/snapshot"
+
+    fake.snapshot_download = snapshot_download
+    original = sys.modules.get("huggingface_hub")
+    sys.modules["huggingface_hub"] = fake
+    try:
+        assert bridge.cached_model_path("org/model") == "/cached/snapshot"
+        assert calls[-1][1]["local_files_only"] is True
+        assert "*.safetensors" in calls[-1][1]["allow_patterns"]
+    finally:
+        if original is None:
+            sys.modules.pop("huggingface_hub", None)
+        else:
+            sys.modules["huggingface_hub"] = original
+
+
 def test_free_model_resets():
     calls, _ = stub_modules()
     bridge = load_bridge()

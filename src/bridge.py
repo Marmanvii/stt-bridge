@@ -109,6 +109,26 @@ _diarizer = None
 _diarizer_error: str | None = None
 _diarizer_session: str | None = None
 _diarizer_state = None
+_diarizer_prefetching = False
+_diarizer_prefetch_failed_at = 0.0
+_diarizer_last_warning: str | None = None
+
+# Same checkpoint patterns mlx_audio accepts, so a snapshot downloaded by
+# mlx_audio also satisfies local_files_only cache lookups.
+MODEL_FILE_PATTERNS = [
+    "*.json",
+    "*.safetensors",
+    "*.py",
+    "*.npz",
+    "*.pth",
+    "*.model",
+    "*.tiktoken",
+    "*.txt",
+    "*.jinja",
+    "*.jsonl",
+    "*.yaml",
+    "*.wav",
+]
 
 # --- capabilities ----------------------------------------------------------
 
@@ -293,6 +313,55 @@ def load_whisper_model():
     return model
 
 
+def cached_model_path(model: str) -> str | None:
+    """Local path for a downloaded checkpoint, without touching the network."""
+    path = Path(model).expanduser()
+    if path.exists():
+        return str(path)
+    try:
+        from huggingface_hub import snapshot_download
+
+        return snapshot_download(
+            model,
+            local_files_only=True,
+            allow_patterns=MODEL_FILE_PATTERNS,
+        )
+    except Exception:
+        return None
+
+
+def prefetch_diarizer() -> None:
+    """Fetch the diarizer in the background so requests never wait on it."""
+    global _diarizer_prefetching, _diarizer_prefetch_failed_at
+    if _diarizer_prefetching:
+        return
+    if cached_model_path(DIARIZER_MODEL) is not None:
+        return
+    if time.time() - _diarizer_prefetch_failed_at < PREWARM_RETRY_SECS:
+        return
+    _diarizer_prefetching = True
+
+    def run() -> None:
+        global _diarizer_prefetching, _diarizer_prefetch_failed_at
+        try:
+            from huggingface_hub import snapshot_download
+
+            started = time.perf_counter()
+            log.info("downloading diarizer %s", DIARIZER_MODEL)
+            snapshot_download(
+                DIARIZER_MODEL,
+                allow_patterns=MODEL_FILE_PATTERNS,
+            )
+            log.info("downloaded diarizer in %.1fs", time.perf_counter() - started)
+        except Exception as exc:
+            _diarizer_prefetch_failed_at = time.time()
+            log.warning("diarizer download failed: %s", exc)
+        finally:
+            _diarizer_prefetching = False
+
+    threading.Thread(target=run, name="diarizer-download", daemon=True).start()
+
+
 def load_model():
     global _model, _last_activity
     if _model is not None:
@@ -304,7 +373,9 @@ def load_model():
     else:
         from mlx_audio.stt import load
 
-        _model = load(MODEL)
+        source = cached_model_path(MODEL) or MODEL
+        _model = load(source)
+        prefetch_diarizer()
     _last_activity = time.time()
     caps = capabilities(_model)
     log.info(
@@ -360,12 +431,16 @@ def load_diarizer():
         raise RuntimeError("local diarization needs the MLX backend")
     if _diarizer_error:
         raise RuntimeError(_diarizer_error)
+    source = cached_model_path(DIARIZER_MODEL)
+    if source is None:
+        prefetch_diarizer()
+        raise RuntimeError("diarizer model is still downloading")
     try:
         started = time.perf_counter()
         log.info("loading diarizer %s", DIARIZER_MODEL)
         from mlx_audio.vad import load as load_vad
 
-        _diarizer = load_vad(DIARIZER_MODEL)
+        _diarizer = load_vad(source)
         log.info("loaded diarizer in %.1fs", time.perf_counter() - started)
         return _diarizer
     except Exception as exc:
@@ -520,10 +595,14 @@ def transcribe_request(
 ):
     channel, notes = transcribe(path, language, mode, hotwords)
     if diarize:
+        global _diarizer_last_warning
         try:
             ranges = diarize_path(path, session)
         except Exception as exc:
-            log.warning("diarization unavailable: %s", exc)
+            message = str(exc)
+            if message != _diarizer_last_warning:
+                log.warning("diarization unavailable: %s", message)
+                _diarizer_last_warning = message
             ranges = []
         if ranges:
             channel = apply_diarization(channel, ranges)

@@ -101,6 +101,11 @@ directory can add entries or override bundled ones by `id`. The dropdown groups
 entries by family. Model ids outside the registry are accepted and shown as
 `Custom`; capabilities are read when the model loads.
 
+Checkpoints already in the Hugging Face cache load offline without contacting
+the Hub. The diarizer model used for speaker labels is fetched in the background
+and used once cached, so a slow Hub connection never blocks a transcription
+request.
+
 | Model | Parameters | Notes |
 | --- | --- | --- |
 | `CohereLabs/cohere-transcribe-2.0` | 2.1B | 14 languages, word timings, verbatim or clean output |
