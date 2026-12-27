@@ -57,8 +57,7 @@ pub fn runtime_path(file: &str) -> PathBuf {
 fn flatten_id(id: &str) -> String {
     let flattened = id
         .trim()
-        .replace('/', "__")
-        .replace('\\', "__")
+        .replace(['/', '\\'], "__")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .collect::<String>();

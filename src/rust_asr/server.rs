@@ -717,9 +717,9 @@ fn deepgram_error(request: Request, status: u16, code: &str, message: &str) {
 mod tests {
     use super::{
         deepgram_payload, hotwords_from, openai_payload, parse_multipart, parse_query,
-        request_notes, Capabilities, RequestOptions, TranscriptChannel, TranscriptSegment,
-        TranscriptWord,
+        request_notes, Capabilities, RequestOptions, TranscriptChannel,
     };
+    use crate::rust_asr::types::{TranscriptSegment, TranscriptWord};
 
     #[test]
     fn parses_tence_multipart_body() {

@@ -228,7 +228,7 @@ pub fn words_from_whisper_tokens(tokens: &[(String, f64, f64)]) -> Vec<Transcrip
         if piece.is_empty() {
             continue;
         }
-        let starts_word = raw.starts_with(char::is_whitespace)
+        let starts_word = raw.chars().next().is_some_and(char::is_whitespace)
             || raw.starts_with('▁')
             || (piece.len() == 1
                 && piece.chars().all(|ch| ch.is_ascii_punctuation())
@@ -357,10 +357,10 @@ pub fn segments_from_words(
 }
 
 enum Loaded {
-    Cohere(parakeet_rs::CohereASR),
-    Parakeet(parakeet_rs::ParakeetTDT),
-    Whisper(whisper_rs::WhisperContext),
-    Qwen(qwen3_asr::AsrInference),
+    Cohere(Box<parakeet_rs::CohereASR>),
+    Parakeet(Box<parakeet_rs::ParakeetTDT>),
+    Whisper(Box<whisper_rs::WhisperContext>),
+    Qwen(Box<qwen3_asr::AsrInference>),
 }
 
 pub struct Engine {
@@ -424,31 +424,31 @@ impl Engine {
         }
         let dir = model_dir_for(&self.entry.id);
         let loaded = match family {
-            Family::Cohere => Loaded::Cohere(
+            Family::Cohere => Loaded::Cohere(Box::new(
                 parakeet_rs::CohereASR::from_pretrained(dir, None)
                     .map_err(|err| format!("could not load Cohere ASR model: {err}"))?,
-            ),
-            Family::Parakeet => Loaded::Parakeet(
+            )),
+            Family::Parakeet => Loaded::Parakeet(Box::new(
                 parakeet_rs::ParakeetTDT::from_pretrained(dir, None)
                     .map_err(|err| format!("could not load Parakeet TDT model: {err}"))?,
-            ),
+            )),
             Family::Whisper => {
                 let bin = find_whisper_bin(dir.as_path())?;
-                Loaded::Whisper(
+                Loaded::Whisper(Box::new(
                     whisper_rs::WhisperContext::new_with_params(
                         bin,
                         whisper_rs::WhisperContextParameters::default(),
                     )
                     .map_err(|err| format!("could not load Whisper model: {err}"))?,
-                )
+                ))
             }
             Family::Qwen => {
                 ensure_qwen_tokenizer(dir.as_path())
                     .map_err(|err| format!("could not prepare Qwen tokenizer: {err}"))?;
-                Loaded::Qwen(
+                Loaded::Qwen(Box::new(
                     qwen3_asr::AsrInference::load(dir.as_path(), qwen3_asr::best_device())
                         .map_err(|err| format!("could not load Qwen3-ASR model: {err}"))?,
-                )
+                ))
             }
         };
         self.loaded = Some(loaded);

@@ -453,10 +453,17 @@ mod tests {
     #[test]
     fn bundled_registry_lists_only_models_that_run_here() {
         let entries = registry();
-        let windows_only = entries
+        assert!(entries.iter().all(|entry| entry.platforms.is_empty()
+            || entry
+                .platforms
+                .iter()
+                .any(|name| name == current_platform())));
+        assert!(entries.iter().all(|entry| entry.platforms.len() != 1
+            || entry.platforms[0] != "windows"
+            || current_platform() == "windows"));
+        assert!(!entries
             .iter()
-            .any(|entry| entry.platforms == vec!["windows".to_string()]);
-        assert_eq!(windows_only, current_platform() == "windows");
+            .any(|entry| entry.platforms == vec!["windows".to_string()]));
         assert!(entries.iter().any(|entry| entry.id == default_model()));
     }
 
