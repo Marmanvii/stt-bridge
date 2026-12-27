@@ -231,6 +231,7 @@ fn stream_verified(
 
     let actual = format!("{:x}", hasher.finalize());
     if !actual.eq_ignore_ascii_case(&job.expected) {
+        let _ = std::fs::remove_file(&job.part);
         bail!(
             "checksum mismatch for {}: expected {}, got {actual}",
             job.label,
@@ -238,6 +239,7 @@ fn stream_verified(
         );
     }
     if current == 0 {
+        let _ = std::fs::remove_file(&job.part);
         bail!("downloaded file {} is empty", job.label);
     }
     std::fs::rename(&job.part, &job.dest)?;

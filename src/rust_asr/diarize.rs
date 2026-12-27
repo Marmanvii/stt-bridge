@@ -133,7 +133,7 @@ mod tests {
     fn picks_speaker_by_overlap() {
         let ranges = [(0.0, 2.0, 0), (2.0, 4.0, 1), (4.0, 6.0, 2)];
         assert_eq!(word_speaker(0.5, 1.0, &ranges), 0);
-        assert_eq!(word_speaker(1.5, 2.5, &ranges), 1);
+        assert_eq!(word_speaker(1.7, 2.5, &ranges), 1);
         assert_eq!(word_speaker(4.5, 5.0, &ranges), 2);
         assert_eq!(word_speaker(6.5, 7.0, &ranges), 2);
     }

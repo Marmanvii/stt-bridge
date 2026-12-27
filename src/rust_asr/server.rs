@@ -786,7 +786,15 @@ mod tests {
         assert!(notes.iter().any(|note| note.contains("verbatim")));
         assert!(notes.iter().any(|note| note.contains("language es")));
         assert!(notes.iter().any(|note| note.contains("hotwords")));
-        assert!(request_notes(&Capabilities::default(), &options, "").is_empty());
+        let all = Capabilities {
+            language: true,
+            transcript_mode: true,
+            word_timestamps: true,
+            hotwords: true,
+            segments: true,
+            diarize: true,
+        };
+        assert!(request_notes(&all, &options, "").is_empty());
     }
 
     #[test]
