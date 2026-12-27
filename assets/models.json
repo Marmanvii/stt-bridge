@@ -5,7 +5,7 @@
       "id": "CohereLabs/cohere-transcribe-2.0",
       "label": "Cohere Transcribe 2.0",
       "family": "Cohere",
-      "size": "2.1B",
+      "size": "3.2 GB",
       "languages": [
         "ar",
         "de",
@@ -30,14 +30,37 @@
       "note": "Best accuracy per benchmark on multilingual meeting audio.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "altunenes/parakeet-rs",
+      "files": [
+        "cohere-transcribe-2.0/encoder_model_quantized.onnx",
+        "cohere-transcribe-2.0/encoder_model_quantized.onnx.data",
+        "cohere-transcribe-2.0/decoder_model_merged_quantized.onnx",
+        "cohere-transcribe-2.0/decoder_model_merged_quantized.onnx.data",
+        "cohere-transcribe-2.0/alignment_head.onnx",
+        "cohere-transcribe-2.0/alignment_head.onnx_data",
+        "cohere-transcribe-2.0/alignment_tokenizer.json",
+        "cohere-transcribe-2.0/tokenizer.json"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "cohere-transcribe-2.0/encoder_model_quantized.onnx": "17f172ba1be8be8bb6f28a0ec892fdcd0c12703eef9fc73a7928cde8aca21150",
+        "cohere-transcribe-2.0/encoder_model_quantized.onnx.data": "86ce9cd8d0f5231742d51d7254aa4d9b4e33b5374fca2b02d4c52cdf23d00c84",
+        "cohere-transcribe-2.0/decoder_model_merged_quantized.onnx": "94c77d1c3bca56389ce1fa54ae6fc0e794cd18029f1f3e6fdcda6c5e68745bec",
+        "cohere-transcribe-2.0/decoder_model_merged_quantized.onnx.data": "ec729deef273e55bc3d3876f3c8cafd2c2d56859a2860450f43655a32f434095",
+        "cohere-transcribe-2.0/alignment_head.onnx": "a7e94b47d1333e6c8627c0e55ef5ab92e42299588745bfb9111913c40acc806a",
+        "cohere-transcribe-2.0/alignment_head.onnx_data": "87431bb5af0c0f83d740f2b08d12e537616b5338044434568612506a0998ddc1",
+        "cohere-transcribe-2.0/alignment_tokenizer.json": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587",
+        "cohere-transcribe-2.0/tokenizer.json": "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"
+      }
     },
     {
       "id": "CohereLabs/cohere-transcribe-2.0-nano",
       "label": "Cohere Transcribe 2.0 Nano",
       "family": "Cohere",
-      "size": "450M",
+      "size": "0.7 GB",
       "languages": [
         "ar",
         "de",
@@ -62,14 +85,37 @@
       "note": "Roughly 4x faster than the 2.1B, at the cost of insertions on hard audio.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "altunenes/parakeet-rs",
+      "files": [
+        "cohere-transcribe-2.0-nano/encoder_model_quantized.onnx",
+        "cohere-transcribe-2.0-nano/encoder_model_quantized.onnx.data",
+        "cohere-transcribe-2.0-nano/decoder_model_merged_quantized.onnx",
+        "cohere-transcribe-2.0-nano/decoder_model_merged_quantized.onnx.data",
+        "cohere-transcribe-2.0-nano/alignment_head.onnx",
+        "cohere-transcribe-2.0-nano/alignment_head.onnx_data",
+        "cohere-transcribe-2.0-nano/alignment_tokenizer.json",
+        "cohere-transcribe-2.0-nano/tokenizer.json"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "cohere-transcribe-2.0-nano/encoder_model_quantized.onnx": "818eae6e5d52019a98c537c68150d796d3b5a725307c52e7a9f2e988a317b654",
+        "cohere-transcribe-2.0-nano/encoder_model_quantized.onnx.data": "b2e99e5d39c41d1d6868a8d7cab7f7533538eb72f05e5fd7fe86d12ec02a6272",
+        "cohere-transcribe-2.0-nano/decoder_model_merged_quantized.onnx": "6dc858824f42bb568564b9f235d0bdcccd6eb1ba86de68be03847599a7e26737",
+        "cohere-transcribe-2.0-nano/decoder_model_merged_quantized.onnx.data": "41ef98c07d8549598ab5c7cf16699a4673d45f1f0071f8ad0a59cbbb9d1fdab8",
+        "cohere-transcribe-2.0-nano/alignment_head.onnx": "da12d5e4d343214c5860d3ef2a5f9ff2e50d4a2929710481f3008e10bc1df807",
+        "cohere-transcribe-2.0-nano/alignment_head.onnx_data": "8f1bc199e70849b6cca9fb3d67347461862bb29b186d1f2465c450a3148c5bf4",
+        "cohere-transcribe-2.0-nano/alignment_tokenizer.json": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587",
+        "cohere-transcribe-2.0-nano/tokenizer.json": "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"
+      }
     },
     {
       "id": "mlx-community/Qwen3-ASR-1.7B-8bit",
       "label": "Qwen3-ASR 1.7B",
       "family": "Qwen",
-      "size": "1.7B 8-bit",
+      "size": "4.7 GB",
       "languages": [
         "zh",
         "en",
@@ -84,20 +130,41 @@
         "yue"
       ],
       "tags": [
-        "hotwords",
-        "multilingual"
+        "multilingual",
+        "auto language"
       ],
-      "note": "Supports vocabulary biasing through hotwords.",
+      "note": "Multilingual ASR with automatic language detection; no hotwords or word timestamps.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "Qwen/Qwen3-ASR-1.7B",
+      "files": [
+        "config.json",
+        "model.safetensors.index.json",
+        "model-00001-of-00002.safetensors",
+        "model-00002-of-00002.safetensors",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "config.json": "2e74a751548b8ad7d7526d29365ad8144c345d8b412b1152d25dc6698452712f",
+        "model.safetensors.index.json": "f994739fe38e5210b9e3e8ce6c6307315e2ceac3cb630e7b7414d69dce520f60",
+        "model-00001-of-00002.safetensors": "a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6",
+        "model-00002-of-00002.safetensors": "6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc",
+        "tokenizer_config.json": "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      }
     },
     {
       "id": "mlx-community/Qwen3-ASR-0.6B-8bit",
       "label": "Qwen3-ASR 0.6B",
       "family": "Qwen",
-      "size": "0.6B 8-bit",
+      "size": "1.9 GB",
       "languages": [
         "zh",
         "en",
@@ -112,20 +179,37 @@
         "yue"
       ],
       "tags": [
-        "hotwords",
+        "multilingual",
         "fast"
       ],
-      "note": "Smaller Qwen3-ASR; good when memory is tight.",
+      "note": "Smaller multilingual Qwen3-ASR; good when memory is tight.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "Qwen/Qwen3-ASR-0.6B",
+      "files": [
+        "config.json",
+        "model.safetensors",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "config.json": "76d3ae4601ce939830b2517f4a6cadb86cc51316c3900af6b020b051c21a478c",
+        "model.safetensors": "79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea",
+        "tokenizer_config.json": "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+        "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      }
     },
     {
       "id": "mlx-community/parakeet-tdt-0.6b-v3",
       "label": "Parakeet TDT 0.6B v3",
       "family": "NVIDIA",
-      "size": "0.6B",
+      "size": "2.6 GB",
       "languages": [
         "bg",
         "cs",
@@ -154,37 +238,64 @@
         "uk"
       ],
       "tags": [
+        "auto language",
+        "word timings",
+        "hotwords",
         "fast",
         "european"
       ],
-      "note": "Automatic language detection, no word timings.",
+      "note": "Automatic language detection, word timings and hotwords.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "altunenes/parakeet-rs",
+      "files": [
+        "parakeet-tdt-0.6b-v3/encoder-model.onnx",
+        "parakeet-tdt-0.6b-v3/encoder-model.onnx.data",
+        "parakeet-tdt-0.6b-v3/decoder_joint-model.onnx",
+        "parakeet-tdt-0.6b-v3/vocab.txt"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "parakeet-tdt-0.6b-v3/encoder-model.onnx": "8f72233edd8175da74950bbcec59f4fe8405455f6e038cdb2e530c54ab0d46ed",
+        "parakeet-tdt-0.6b-v3/encoder-model.onnx.data": "40c1f3a0455a376fe906eb6caab976231bf0420df1e4e70929b11fba1410ccbc",
+        "parakeet-tdt-0.6b-v3/decoder_joint-model.onnx": "9ce45c12b84c88366e259d51701eb6061bb40a8f3caee486fb7c3fe52ac131ac",
+        "parakeet-tdt-0.6b-v3/vocab.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+      }
     },
     {
       "id": "mlx-community/whisper-large-v3-turbo-asr-fp16",
       "label": "Whisper Large v3 Turbo",
       "family": "OpenAI",
-      "size": "809M",
+      "size": "1.6 GB",
       "languages": [
         "multilingual"
       ],
       "tags": [
-        "segment timings",
+        "word timings",
         "robust"
       ],
-      "note": "Wide language coverage; slower than the others on Apple silicon.",
+      "note": "Wide language coverage with word and segment timestamps.",
       "platforms": [
         "macos",
-        "linux"
-      ]
+        "linux",
+        "windows"
+      ],
+      "repo": "ggerganov/whisper.cpp",
+      "files": [
+        "ggml-large-v3-turbo.bin"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "ggml-large-v3-turbo.bin": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+      }
     },
     {
       "family": "OpenAI",
       "id": "Systran/faster-whisper-large-v3",
-      "label": "Whisper Large v3 (CTranslate2)",
+      "label": "Whisper Large v3",
       "languages": [
         "en",
         "es",
@@ -210,21 +321,29 @@
         "cs",
         "el"
       ],
-      "note": "Full Whisper accuracy on CPU or an NVIDIA GPU through CTranslate2.",
-      "size": "1.5B",
+      "note": "Full Whisper accuracy on CPU or Apple Metal.",
+      "size": "3.1 GB",
       "tags": [
-        "word timings",
-        "CTranslate2",
-        "Windows"
+        "word timings"
       ],
       "platforms": [
+        "macos",
+        "linux",
         "windows"
-      ]
+      ],
+      "repo": "ggerganov/whisper.cpp",
+      "files": [
+        "ggml-large-v3.bin"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "ggml-large-v3.bin": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"
+      }
     },
     {
       "family": "OpenAI",
       "id": "deepdml/faster-whisper-large-v3-turbo-ct2",
-      "label": "Whisper Large v3 Turbo (CTranslate2)",
+      "label": "Whisper Large v3 Turbo",
       "languages": [
         "en",
         "es",
@@ -251,20 +370,29 @@
         "el"
       ],
       "note": "About four times faster than large-v3 with a small accuracy cost.",
-      "size": "809M",
+      "size": "1.6 GB",
       "tags": [
         "word timings",
-        "CTranslate2",
-        "Windows"
+        "fast"
       ],
       "platforms": [
+        "macos",
+        "linux",
         "windows"
-      ]
+      ],
+      "repo": "ggerganov/whisper.cpp",
+      "files": [
+        "ggml-large-v3-turbo.bin"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "ggml-large-v3-turbo.bin": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+      }
     },
     {
       "family": "OpenAI",
       "id": "Systran/faster-whisper-medium",
-      "label": "Whisper Medium (CTranslate2)",
+      "label": "Whisper Medium",
       "languages": [
         "en",
         "es",
@@ -291,20 +419,28 @@
         "el"
       ],
       "note": "Balanced choice for machines without a dedicated GPU.",
-      "size": "769M",
+      "size": "1.5 GB",
       "tags": [
-        "word timings",
-        "CTranslate2",
-        "Windows"
+        "word timings"
       ],
       "platforms": [
+        "macos",
+        "linux",
         "windows"
-      ]
+      ],
+      "repo": "ggerganov/whisper.cpp",
+      "files": [
+        "ggml-medium.bin"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "ggml-medium.bin": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"
+      }
     },
     {
       "family": "OpenAI",
       "id": "Systran/faster-whisper-small",
-      "label": "Whisper Small (CTranslate2)",
+      "label": "Whisper Small",
       "languages": [
         "en",
         "es",
@@ -331,51 +467,24 @@
         "el"
       ],
       "note": "Fast and light, useful for drafts on older hardware.",
-      "size": "244M",
+      "size": "0.5 GB",
       "tags": [
         "word timings",
-        "CTranslate2",
-        "Windows"
+        "fast"
       ],
       "platforms": [
-        "windows"
-      ]
-    },
-    {
-      "family": "Cohere",
-      "id": "ggml-org/cohere-transcribe-2.0-GGUF",
-      "label": "Cohere Transcribe 2.0 (llama.cpp)",
-      "languages": [
-        "ar",
-        "de",
-        "el",
-        "en",
-        "es",
-        "fr",
-        "it",
-        "ja",
-        "ko",
-        "nl",
-        "pl",
-        "pt",
-        "vi",
-        "zh"
-      ],
-      "note": "Cohere's 2B model through llama.cpp. No word timings; clean and verbatim modes.",
-      "size": "2B",
-      "tags": [
-        "llama.cpp",
-        "Windows",
-        "clean/verbatim"
-      ],
-      "platforms": [
+        "macos",
+        "linux",
         "windows"
       ],
-      "backend": "llama.cpp",
+      "repo": "ggerganov/whisper.cpp",
       "files": [
-        "cohere-transcribe-2.0-Q8_0.gguf",
-        "mmproj-cohere-transcribe-2.0-Q8_0.gguf"
-      ]
+        "ggml-small.bin"
+      ],
+      "backend": "rust",
+      "checksums": {
+        "ggml-small.bin": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+      }
     },
     {
       "id": "tinyasr/en-es-it-pt",

@@ -131,7 +131,7 @@ install_macos() {
 		die "the installed bundle fails its signature check"
 
 	echo "Installed $VERSION to $DEST/STT-Bridge.app"
-	echo "Endpoint http://127.0.0.1:8477/v1 — model weights install on first launch."
+	echo "Endpoint http://127.0.0.1:8477/v1 — model weights download on first launch."
 
 	if [ "$LAUNCH" -eq 1 ]; then
 		open "$DEST/STT-Bridge.app"

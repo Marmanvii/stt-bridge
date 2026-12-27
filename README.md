@@ -1,9 +1,10 @@
 # STT Bridge
 
 Menu-bar app that runs a local speech model and serves it over HTTP as a
-Deepgram-compatible and/or OpenAI-compatible API. Models come from
-[`mlx-audio`](https://github.com/Neywa-Labs/mlx-audio): pick one from the registry
-or paste a Hugging Face repo id, a model URL, or a local path.
+Deepgram-compatible and/or OpenAI-compatible API. Models use native Rust engines
+(`parakeet-rs`, `whisper-rs` and `qwen3-asr`) or the lightweight TinyASR engine:
+pick one from the registry or paste a Hugging Face repo id, a model URL, or a
+local path.
 
 Weights load on the first request and are released after `idle_secs` (300 by
 default). A warm mode can load them earlier.
@@ -42,9 +43,9 @@ cd stt-bridge
 ./scripts/make-app.sh        # macOS bundle; on Linux cargo build --release
 ```
 
-Needs Rust stable, [`uv`](https://docs.astral.sh/uv/) or `python3`. The first
-launch creates a virtualenv in `~/Library/Application Support/STTBridge/`,
-installs `mlx-audio`, and downloads the selected checkpoint.
+Needs Rust stable. The first launch downloads the selected checkpoint into
+`<support dir>/models/rust/` (or `<support dir>/models/tinyasr/` for TinyASR).
+No Python, virtualenv or `uv` is required.
 
 ## Updates
 
@@ -79,8 +80,8 @@ lists the ones still enabled. Responses carry an `x-stt-bridge-notes` header whe
 something was approximated or ignored, such as interpolated word timings or a
 model without vocabulary bias.
 
-Requests are batch: streaming is not implemented. The sidecar exits with the app
-and deletes leftover `stt-bridge-*` files from `$TMPDIR` on startup.
+Requests are batch: streaming is not implemented. The native server stops with
+the app.
 
 ## Menu
 
@@ -89,8 +90,8 @@ and deletes leftover `stt-bridge-*` files from `$TMPDIR` on startup.
 | Status line | Running, weights released, or an error |
 | Open settings | Shows the window |
 | Copy endpoint | Copies the base URL |
-| Restart bridge | Restarts the Python sidecar |
-| Quit | Stops the sidecar and exits |
+| Restart bridge | Restarts the native engine |
+| Quit | Stops the server and exits |
 
 Closing the window hides it and leaves the server running.
 
@@ -101,34 +102,31 @@ directory can add entries or override bundled ones by `id`. The dropdown groups
 entries by family. Model ids outside the registry are accepted and shown as
 `Custom`; capabilities are read when the model loads.
 
-Checkpoints already in the Hugging Face cache load offline without contacting
-the Hub. The diarizer model used for speaker labels is fetched in the background
-and used once cached, so a slow Hub connection never blocks a transcription
-request.
+Checkpoints are downloaded to `<support dir>/models/rust/` (and the shared
+diarizer to `<support dir>/models/rust/shared/`). Speaker diarization is loaded
+on demand when `diarize=true`; its download can take a moment on first use.
 
-| Model | Parameters | Notes |
+| Model | Size | Notes |
 | --- | --- | --- |
-| `CohereLabs/cohere-transcribe-2.0` | 2.1B | 14 languages, word timings, verbatim or clean output |
-| `CohereLabs/cohere-transcribe-2.0-nano` | 450M | same features, faster, weaker on difficult audio |
-| `mlx-community/Qwen3-ASR-1.7B-8bit` | 1.7B, 8-bit | multilingual, accepts vocabulary hints |
-| `mlx-community/Qwen3-ASR-0.6B-8bit` | 0.6B, 8-bit | same, smaller |
-| `mlx-community/parakeet-tdt-0.6b-v3` | 0.6B | 25 European languages, detects language, no word timings |
-| `mlx-community/whisper-large-v3-turbo-asr-fp16` | 809M | wide coverage, slower |
+| `CohereLabs/cohere-transcribe-2.0` | 3.2 GB | 14 languages, word timings, verbatim or clean output |
+| `CohereLabs/cohere-transcribe-2.0-nano` | 0.7 GB | same features, faster, weaker on difficult audio |
+| `mlx-community/Qwen3-ASR-1.7B-8bit` | 4.7 GB | multilingual, text with segment-level timings |
+| `mlx-community/Qwen3-ASR-0.6B-8bit` | 1.9 GB | same, smaller |
+| `mlx-community/parakeet-tdt-0.6b-v3` | 2.6 GB | 25 European languages, detects language, hotwords |
+| `mlx-community/whisper-large-v3-turbo-asr-fp16` | 1.6 GB | wide coverage, word timestamps |
 | `tinyasr/en-es-it-pt` | 30.7 MiB INT4 | native CPU engine; English, Spanish, Italian, Portuguese; fast and light, no speaker labels |
 
-TinyASR runs in the Rust supervisor rather than the Python sidecar. It needs no
-Python environment or `uv`, stores its files under `<support dir>/models/tinyasr`
-instead of the Hugging Face cache, and accepts 16 kHz PCM WAV audio. Its
-language is chosen explicitly or by `tinylid`; it is batch-only and does not
-produce speaker labels.
+TinyASR runs in the same native Rust supervisor, stores its files under
+`<support dir>/models/tinyasr/`, and accepts 16 kHz PCM WAV audio. Its language
+is chosen explicitly or by `tinylid`; it is batch-only and does not produce
+speaker labels.
 
 ## Model parameters
 
-Model families take different arguments. The bridge inspects the `generate()`
-signature of the loaded model and passes only the parameters it declares.
-`/health` and the window's `detected:` line show which of `language`,
-`transcript_mode`, `word_timestamps` and `hotwords` the model accepts. Parameters
-a model lacks are logged and reported in the notes header.
+Model families take different arguments. `/health` and the window's `detected:`
+line show which of `language`, `transcript_mode`, `word_timestamps`, `hotwords`,
+`segments` and `diarize` the loaded model supports. Parameters a model lacks are
+logged and reported in the notes header.
 
 When a model returns no word timings, words are spread across its segments, or
 across the file when it returns none, in proportion to their length. The notes
@@ -171,22 +169,23 @@ to read that database; if you deny it, the model simply loads on demand.
 Configs written by the previous name of this project (`cohere-stt-tray`) are
 migrated on load: `anarlog_db` and `prewarm` become the `warm` block, and
 `force_language` becomes `language`. The old `CohereSTT` support directory is
-renamed to `STTBridge`, keeping the venv and downloaded weights.
+renamed to `STTBridge`, keeping downloaded weights.
 
 ## As a library
 
 Other clients can embed the engine management without the egui window, tray,
 updater or uninstaller. Disable the default `app` feature to get only the
-config, model registry and sidecar supervisor:
+config, model registry and native server supervisor:
 
 ```toml
 stt-bridge = { git = "https://github.com/Marmanvii/stt-bridge", rev = "...", default-features = false }
 ```
 
 `Config::load`, `registry()` and `Supervisor` then share the same config,
-venv, `bridge.py` and model cache as the standalone app. The default `app`
+model downloads and native server as the standalone app. The default `app`
 feature keeps building the desktop app and the `stt-bridge` binary. The
-library also contains the native TinyASR engine and its HTTP server.
+library also contains the native Rust ASR and TinyASR engines and their HTTP
+servers.
 
 ## Development
 
@@ -214,11 +213,9 @@ right, so the smoke test also covers channel separation.
 ## Linux
 
 The UI is `eframe`/egui and the tray is `tray-icon` over StatusNotifier, so there
-is no GTK dependency. Inference uses MLX's CUDA backend (`mlx[cuda12]`, `mlx[cuda13]` on driver 580+) when
-`nvidia-smi` reports a supported GPU: SM 7.5 or newer and driver 550.54.14 or newer.
-Without one it falls back to `mlx[cpu]`, which is several times slower. `GET /health`
-reports the device in use. `STT_BRIDGE_MLX` overrides the choice, for example
-`STT_BRIDGE_MLX='mlx[cuda12]'`.
+is no GTK dependency. Inference runs natively on CPU through `parakeet-rs`,
+`whisper-rs` and `qwen3-asr`, with no Python environment to set up. `GET /health`
+reports `"backend": "rust"` and `"device": "cpu"`.
 
 Linux builds are smoke-tested, not used for real meetings. There is no
 menu bar there:
@@ -233,12 +230,12 @@ Open the window (tray → **Open settings**), scroll to **Remove**, press
 quits, and leaves nothing behind:
 
 - the app bundle
-- settings, venv and logs
+- settings and logs
 - the checkpoints this app downloaded — untick to keep them, since each is
   several GB
 
-Model weights sit in the shared Hugging Face cache, so the dialog counts only the
-ones this app fetched and removes their blobs, not the ones other tools use.
+Model weights sit in `<support dir>/models/`, so the dialog counts only the
+ones this app fetched and removes them, not models other tools use.
 
 Anarlog keeps its own settings: remove the custom provider there afterwards.
 
@@ -267,8 +264,8 @@ On Linux: `rm -f ~/.local/bin/stt-bridge` and
 - `address already in use` in `~/Library/Application Support/STTBridge/bridge.log`
   means another process owns the port. `lsof -ti tcp:8477 | xargs kill -9`, or
   change the port in the window.
-- `setup failed` during the first run: start with `cargo run --release` to watch
-  the dependency install.
+- `setup failed` during the first run: check `bridge.log` in the support folder
+  for the download or model error.
 - macOS asks for access to another app's data only in `sqlite` warm mode, and for
   the local network only if something outside loopback ever connects. Denying
   either leaves the bridge working.

@@ -74,9 +74,6 @@ impl App {
         if config.start_on_launch {
             sup.send(Cmd::Start(config.clone()));
         }
-        if let Err(err) = supervisor::ensure_bridge_script() {
-            eprintln!("could not write bridge.py: {err:#}");
-        }
 
         let (update_tx, update_rx) = std::sync::mpsc::channel();
         let (tx, actions) = std::sync::mpsc::channel();
@@ -526,7 +523,7 @@ impl App {
                 self.open_uninstall();
             }
             ui.label(
-                egui::RichText::new("Removes the app, its settings and the venv.")
+                egui::RichText::new("Removes the app, its settings and logs.")
                     .small()
                     .weak(),
             );
@@ -574,7 +571,7 @@ impl App {
                     ));
                 }
                 ui.label(format!(
-                    "· settings, venv and logs — {}",
+                    "· settings and logs — {}",
                     crate::uninstall::human_size(state.support_size)
                 ));
 

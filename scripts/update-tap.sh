@@ -28,14 +28,8 @@ echo "sha256 $sha"
 git clone --quiet "https://github.com/$TAP_REPO" "$work/tap"
 cask="$work/tap/Casks/stt-bridge.rb"
 
-python3 - "$cask" "$VERSION" "$sha" <<'PY'
-import pathlib, re, sys
-path, version, sha = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-text = path.read_text()
-text = re.sub(r'version "[^"]+"', f'version "{version}"', text, count=1)
-text = re.sub(r'sha256 "[^"]+"', f'sha256 "{sha}"', text, count=1)
-path.write_text(text)
-PY
+sed -E "s/version \"[^\"]+\"/version \"$VERSION\"/; s/sha256 \"[^\"]+\"/sha256 \"$sha\"/" \
+  "$cask" > "$cask.tmp" && mv "$cask.tmp" "$cask"
 
 if git -C "$work/tap" diff --quiet; then
   echo "cask already at $VERSION"

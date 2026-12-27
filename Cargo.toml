@@ -2,7 +2,7 @@
 name = "stt-bridge"
 version = "0.1.11"
 edition = "2021"
-description = "Menu-bar app that serves any local MLX speech model over Deepgram- or OpenAI-compatible endpoints"
+description = "Menu-bar app that serves native Rust speech engines over Deepgram- or OpenAI-compatible endpoints"
 license = "GPL-3.0-or-later"
 
 [features]
@@ -26,10 +26,15 @@ hound = "3.5"
 sha2 = "0.10"
 tiny_http = "0.12"
 tinyasr = { path = "vendor/tinyasr" }
+parakeet-rs = { version = "0.5", features = ["cohere", "sortformer"] }
+whisper-rs = "0.16"
+qwen3-asr = { version = "0.2", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.28", optional = true }
 muda = { version = "0.22", optional = true }
+whisper-rs = { version = "0.16", features = ["metal"] }
+qwen3-asr = { version = "0.2", default-features = false, features = ["metal"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # ksni is the pure-Rust StatusNotifier backend, so no GTK headers are needed

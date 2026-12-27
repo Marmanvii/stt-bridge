@@ -67,8 +67,8 @@ jobs:
           cat > "$stage/INSTALL.txt" <<EOF
           Extract anywhere and run ./stt-bridge.
           The tray icon needs a StatusNotifier host (most desktops provide one).
-          Inference runs on MLX for Linux: the app installs mlx[cpu] on first run,
-          so transcriptions are CPU-bound and slower than on Apple silicon.
+          Inference runs on native Rust engines (parakeet-rs, whisper-rs and
+          qwen3-asr) on CPU; no Python environment is needed.
           Put the binary on PATH (~/.local/bin) and copy stt-bridge.desktop to
           ~/.config/autostart/ if you want it to start on login. Edit Exec= in that
           file if the binary lives somewhere else.
