@@ -114,6 +114,13 @@ request.
 | `mlx-community/Qwen3-ASR-0.6B-8bit` | 0.6B, 8-bit | same, smaller |
 | `mlx-community/parakeet-tdt-0.6b-v3` | 0.6B | 25 European languages, detects language, no word timings |
 | `mlx-community/whisper-large-v3-turbo-asr-fp16` | 809M | wide coverage, slower |
+| `tinyasr/en-es-it-pt` | 30.7 MiB INT4 | native CPU engine; English, Spanish, Italian, Portuguese; fast and light, no speaker labels |
+
+TinyASR runs in the Rust supervisor rather than the Python sidecar. It needs no
+Python environment or `uv`, stores its files under `<support dir>/models/tinyasr`
+instead of the Hugging Face cache, and accepts 16 kHz PCM WAV audio. Its
+language is chosen explicitly or by `tinylid`; it is batch-only and does not
+produce speaker labels.
 
 ## Model parameters
 
@@ -178,7 +185,8 @@ stt-bridge = { git = "https://github.com/Marmanvii/stt-bridge", rev = "...", def
 
 `Config::load`, `registry()` and `Supervisor` then share the same config,
 venv, `bridge.py` and model cache as the standalone app. The default `app`
-feature keeps building the desktop app and the `stt-bridge` binary.
+feature keeps building the desktop app and the `stt-bridge` binary. The
+library also contains the native TinyASR engine and its HTTP server.
 
 ## Development
 

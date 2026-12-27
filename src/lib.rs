@@ -8,8 +8,9 @@
 pub mod app;
 pub mod config;
 pub mod supervisor;
-pub mod uninstall;
+pub mod tinyasr;
 #[cfg(feature = "app")]
 pub mod tray;
+pub mod uninstall;
 #[cfg(feature = "app")]
 pub mod updates;

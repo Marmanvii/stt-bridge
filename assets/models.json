@@ -376,6 +376,43 @@
         "cohere-transcribe-2.0-Q8_0.gguf",
         "mmproj-cohere-transcribe-2.0-Q8_0.gguf"
       ]
+    },
+    {
+      "id": "tinyasr/en-es-it-pt",
+      "label": "TinyASR Multilingual (EN/ES/IT/PT)",
+      "family": "TinyASR",
+      "size": "30.7 MiB",
+      "languages": [
+        "en",
+        "es",
+        "it",
+        "pt"
+      ],
+      "tags": [
+        "fast",
+        "lightweight",
+        "CPU"
+      ],
+      "note": "Tiny CPU model for fast, low-memory transcription. Lower accuracy than Cohere on hard audio; no speaker labels.",
+      "platforms": [
+        "macos",
+        "linux",
+        "windows"
+      ],
+      "backend": "tinyasr",
+      "repo": "TelegramMessenger/TinyASR",
+      "files": [
+        "models/en-es-it-pt.tzf.gz",
+        "models/silero_vad.onnx.gz",
+        "models/tinylid.bin.gz",
+        "models/tinypar.tpar.gz"
+      ],
+      "checksums": {
+        "models/en-es-it-pt.tzf.gz": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        "models/silero_vad.onnx.gz": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        "models/tinylid.bin.gz": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+        "models/tinypar.tpar.gz": "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50"
+      }
     }
   ]
 }

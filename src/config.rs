@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 const BUNDLED_REGISTRY: &str = include_str!("../assets/models.json");
@@ -17,8 +18,12 @@ pub struct ModelEntry {
     pub platforms: Vec<String>,
     /// Runtime that loads this checkpoint; empty means the platform default.
     pub backend: String,
+    /// Hugging Face repo for non-bridge backends that download files directly.
+    pub repo: String,
     /// Files a non-bridge backend needs, relative to the repository root.
     pub files: Vec<String>,
+    /// SHA-256 of each `files` entry, keyed by its path in the repository.
+    pub checksums: HashMap<String, String>,
 }
 
 /// Registry name for the OS this build runs on.
@@ -33,7 +38,11 @@ pub fn current_platform() -> &'static str {
 }
 
 fn runs_here(entry: &ModelEntry) -> bool {
-    entry.platforms.is_empty() || entry.platforms.iter().any(|name| name == current_platform())
+    entry.platforms.is_empty()
+        || entry
+            .platforms
+            .iter()
+            .any(|name| name == current_platform())
 }
 
 /// Default checkpoint for a fresh install: MLX needs Apple silicon or Linux,
@@ -451,4 +460,25 @@ mod tests {
         assert!(entries.iter().any(|entry| entry.id == default_model()));
     }
 
+    #[test]
+    fn tinyasr_entries_have_a_repo_and_checksums_for_every_file() {
+        let entries = registry();
+        let tinyasr: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.backend == "tinyasr")
+            .collect();
+        assert!(!tinyasr.is_empty());
+        for entry in tinyasr {
+            assert!(!entry.repo.is_empty(), "{} has no repo", entry.id);
+            assert!(!entry.files.is_empty(), "{} has no files", entry.id);
+            for file in &entry.files {
+                let checksum = entry
+                    .checksums
+                    .get(file)
+                    .unwrap_or_else(|| panic!("{} has no checksum for {file}", entry.id));
+                assert_eq!(checksum.len(), 64, "{} checksum is not sha256", entry.id);
+                assert!(checksum.chars().all(|c| c.is_ascii_hexdigit()));
+            }
+        }
+    }
 }
