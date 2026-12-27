@@ -267,4 +267,8 @@ On Linux: `rm -f ~/.local/bin/stt-bridge` and
 
 ## License
 
-MIT
+STT Bridge is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
+
+Copyright (C) 2026 Marmanvii.
+
+Releases published before this change were licensed under MIT. New releases are GPL-3.0-or-later.
