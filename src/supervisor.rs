@@ -1,4 +1,4 @@
-use crate::config::{data_dir, Config};
+use crate::config::{data_dir, Config, ModelEntry};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -177,6 +177,7 @@ struct Worker {
     rx: Receiver<Cmd>,
     status: Arc<Mutex<Status>>,
     child: Option<Child>,
+    native: Option<crate::tinyasr::server::RunningServer>,
     config: Option<Config>,
     abort: Arc<AtomicBool>,
 }
@@ -187,6 +188,7 @@ impl Worker {
             rx,
             status,
             child: None,
+            native: None,
             config: None,
             abort,
         }
@@ -270,7 +272,10 @@ impl Worker {
             python_exe.display()
         ));
         let mut command = Command::new(&python_exe);
-        command.args(&prefix).args(["-m", "venv", "--clear"]).arg(venv);
+        command
+            .args(&prefix)
+            .args(["-m", "venv", "--clear"])
+            .arg(venv);
         self.run_setup(&mut command)?;
         Ok(())
     }
@@ -340,11 +345,15 @@ impl Worker {
             status.download = None;
         });
 
+        if let Some(entry) = crate::tinyasr::entry(&config.model) {
+            self.start_tinyasr(config, entry);
+            return;
+        }
+
         if let Err(err) = self.ensure_env(&config.clone()) {
             self.set_error(&format!("setup failed: {err:#}"));
             return;
         }
-
         let python = venv_python();
         let bridge = data_dir().join("bridge.py");
         self.set_phase("Starting bridge…");
@@ -383,6 +392,55 @@ impl Worker {
         }
     }
 
+    fn start_tinyasr(&mut self, config: Config, entry: ModelEntry) {
+        if let Err(err) = self.prepare_tinyasr(&entry) {
+            if self.abort.load(Ordering::Relaxed) || err.to_string().contains("cancelled") {
+                self.set_phase("Stopped");
+            } else {
+                self.set_error(&format!("setup failed: {err:#}"));
+            }
+            return;
+        }
+        let dir = data_dir();
+        record_model(&dir, &config.model);
+        append_line(&dir.join("models-ready.txt"), &config.model);
+        self.set_phase("Starting bridge…");
+        match crate::tinyasr::server::RunningServer::start(config.clone(), entry) {
+            Ok(server) => {
+                self.push_log(format!(
+                    "started native TinyASR engine for {}",
+                    config.model
+                ));
+                self.native = Some(server);
+                self.mutate(|status| status.running = true);
+            }
+            Err(err) => self.set_error(&format!("could not start bridge: {err:#}")),
+        }
+    }
+
+    fn prepare_tinyasr(&mut self, entry: &ModelEntry) -> anyhow::Result<()> {
+        if crate::tinyasr::is_cached(entry) {
+            return Ok(());
+        }
+        self.set_phase("Downloading model…");
+        self.push_log(format!("pre-downloading {}", entry.id));
+        let status = self.status.clone();
+        let result = crate::tinyasr::download(entry, |downloaded, total, file| {
+            if let Ok(mut guard) = status.lock() {
+                guard.download = Some(DownloadProgress {
+                    downloaded,
+                    total,
+                    file: file.unwrap_or("").to_string(),
+                });
+            }
+        });
+        self.mutate(|status| status.download = None);
+        if result.is_ok() && self.abort.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
+        result
+    }
+
     fn pipe<R: std::io::Read + Send + 'static>(&self, source: R) {
         let status = self.status.clone();
         let path = data_dir().join("bridge.log");
@@ -408,6 +466,9 @@ impl Worker {
     }
 
     fn stop(&mut self) {
+        if let Some(mut server) = self.native.take() {
+            server.stop();
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -446,7 +507,7 @@ impl Worker {
         let Some(config) = self.config.clone() else {
             return;
         };
-        if self.child.is_none() {
+        if self.child.is_none() && self.native.is_none() {
             return;
         }
 
