@@ -13,8 +13,12 @@ pub struct Diarizer {
 
 impl Diarizer {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let model = Sortformer::with_config(path, None, DiarizationConfig::default())
-            .map_err(|err| format!("could not load diarizer: {err}"))?;
+        let model = Sortformer::with_config(
+            path,
+            Some(super::ort_execution_config()?),
+            DiarizationConfig::default(),
+        )
+        .map_err(|err| format!("could not load diarizer: {err}"))?;
         Ok(Self { model })
     }
 

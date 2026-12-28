@@ -425,12 +425,15 @@ impl Engine {
         let dir = model_dir_for(&self.entry.id);
         let loaded = match family {
             Family::Cohere => Loaded::Cohere(Box::new(
-                parakeet_rs::CohereASR::from_pretrained(dir, None)
+                parakeet_rs::CohereASR::from_pretrained(dir, Some(super::ort_execution_config()?))
                     .map_err(|err| format!("could not load Cohere ASR model: {err}"))?,
             )),
             Family::Parakeet => Loaded::Parakeet(Box::new(
-                parakeet_rs::ParakeetTDT::from_pretrained(dir, None)
-                    .map_err(|err| format!("could not load Parakeet TDT model: {err}"))?,
+                parakeet_rs::ParakeetTDT::from_pretrained(
+                    dir,
+                    Some(super::ort_execution_config()?),
+                )
+                .map_err(|err| format!("could not load Parakeet TDT model: {err}"))?,
             )),
             Family::Whisper => {
                 let bin = find_whisper_bin(dir.as_path())?;
