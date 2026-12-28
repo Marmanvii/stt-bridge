@@ -1,10 +1,10 @@
 //! Removing the app and what it left on disk. The UI collects a plan here and a
-//! detached shell does the deleting after the process is gone, since the bundle and
-//! the venv are both in use while the app runs.
+//! detached shell does the deleting after the process is gone.
 
 use std::path::{Path, PathBuf};
 
-/// Where `huggingface_hub` caches checkpoints, honouring the same variables.
+/// Legacy `huggingface_hub` cache path, honoured for checkpoints from earlier
+/// versions and the same environment variables.
 pub fn hub_cache() -> PathBuf {
     if let Some(dir) = std::env::var_os("HF_HUB_CACHE") {
         return PathBuf::from(dir);
@@ -257,8 +257,9 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
-/// Run the deletions from a shell that outlives this process. The sidecar and the
-/// bundle are removed first, and the sleep gives the app time to exit cleanly.
+/// Run the deletions from a shell that outlives this process. The support
+/// folder and the bundle are removed first, and the sleep gives the app time
+/// to exit cleanly.
 pub fn spawn_removal(paths: &[PathBuf]) -> std::io::Result<()> {
     let mut script = String::from("sleep 1; rm -rf --");
     for path in paths {

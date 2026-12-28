@@ -17,22 +17,20 @@ Tenca / any HTTP client
     v
 STT Bridge supervisor (127.0.0.1:<port>)
     |
-    +-- backend "" (default): Python bridge.py -> MLX or faster-whisper
-    +-- backend "llama.cpp": Tenca's llama.cpp path
+    +-- backend "rust": in-process native Rust ASR server (parakeet-rs, whisper-rs, qwen3-asr)
     +-- backend "tinyasr": in-process TinyASR server -> tinyasr Rust crate
 ```
 
-The TinyASR crate is vendored under `vendor/tinyasr/` and linked into
-`stt-bridge`; there is no separate `tinyasr-sidecar` executable. A supervisor worker either spawns the Python
-bridge or starts the native server on the same loopback port. TinyASR runs on
-its own server thread, loads the selected pack lazily, and releases it after
-`idle_secs`. Existing Python engines are unchanged.
+Both native crates are linked into `stt-bridge`; there is no separate sidecar
+executable or Python environment. A supervisor worker starts the selected native
+server on the same loopback port. Each server runs on its own thread, loads the
+selected model lazily, and releases it after `idle_secs`.
 
 ## Routes
 
 | Route | Behaviour |
 | --- | --- |
-| `GET /health` | Same fields as `bridge.py`, with `backend: "tinyasr"`, `device: "cpu"`. Capabilities report language and word timestamps, but no transcript mode or hotwords. |
+| `GET /health` | Same fields as the Rust ASR server, with `backend: "tinyasr"`, `device: "cpu"`. Capabilities report language and word timestamps, but no transcript mode or hotwords. |
 | `GET /v1/models` | Active model id. |
 | `POST /v1/listen` | Deepgram-shaped; splits stereo channels, returns `results.channels`, notes in `x-stt-bridge-notes`. |
 | `POST /v1/audio/transcriptions` | OpenAI-shaped multipart; channel 0 for stereo; `json`, `verbose_json` and `text`. |
@@ -56,8 +54,8 @@ Italian and Portuguese and downloads these files from
 
 `download()` streams each file with `ureq`, verifies its SHA-256 checksum,
 gunzips it with `flate2`, and atomically installs the runtime file in
-`<support dir>/models/tinyasr/`. A TinyASR-only install needs no `uv`, venv or
-Python. `is_cached()` and `remove()` are exposed for Tenca's Settings model
+`<support dir>/models/tinyasr/`. No `uv`, virtualenv or Python is needed.
+`is_cached()` and `remove()` are exposed for Tenca's Settings model
 list and uninstaller.
 
 ## Language selection
@@ -70,8 +68,8 @@ one-second engine prime, returns HTTP 200 with an empty transcript.
 
 ## Limitations
 
-- No speaker diarization for this backend; the existing MLX diarizer remains
-  available for models that use it.
+- No speaker diarization for this backend; the shared Sortformer diarizer
+  remains available for models that use it.
 - Batch only; no streaming partial sentences yet.
 - The bundled pack is `en-es-it-pt`; other packs can be added to the registry or
   a user `models.json` override with the same `backend`/`repo`/`files`

@@ -45,14 +45,9 @@ fn runs_here(entry: &ModelEntry) -> bool {
             .any(|name| name == current_platform())
 }
 
-/// Default checkpoint for a fresh install: MLX needs Apple silicon or Linux,
-/// Windows runs CTranslate2 models through faster-whisper.
+/// Default checkpoint for a fresh install on every platform.
 pub fn default_model() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "Systran/faster-whisper-large-v3"
-    } else {
-        "CohereLabs/cohere-transcribe-2.0"
-    }
+    "CohereLabs/cohere-transcribe-2.0"
 }
 
 #[derive(Deserialize)]
@@ -242,7 +237,7 @@ pub fn data_dir() -> PathBuf {
     let dir = platform_dir("STTBridge");
     let legacy = platform_dir("CohereSTT");
     if !dir.exists() && legacy.exists() {
-        // Keep the existing venv and model downloads when the app was renamed.
+        // Keep existing model downloads when the app was renamed.
         let _ = std::fs::rename(&legacy, &dir);
     }
     dir
@@ -363,7 +358,7 @@ mod tests {
     #[test]
     fn migrates_v1_config() {
         let legacy = serde_json::json!({
-            "model": "mlx-community/parakeet-tdt-0.6b-v3",
+            "model": "CohereLabs/cohere-transcribe-2.0",
             "port": 9000,
             "idle_secs": 90,
             "transcript_mode": "verbatim",
@@ -373,7 +368,7 @@ mod tests {
             "start_on_launch": false
         });
         let config: Config = serde_json::from_value(migrate(legacy)).expect("migrated config");
-        assert_eq!(config.model, "mlx-community/parakeet-tdt-0.6b-v3");
+        assert_eq!(config.model, "CohereLabs/cohere-transcribe-2.0");
         assert_eq!(config.port, 9000);
         assert_eq!(config.idle_secs, 90);
         assert_eq!(config.transcript_mode, "verbatim");
@@ -429,6 +424,11 @@ mod tests {
     }
 
     #[test]
+    fn default_model_is_the_same_everywhere() {
+        assert_eq!(default_model(), "CohereLabs/cohere-transcribe-2.0");
+    }
+
+    #[test]
     fn registry_has_unique_ids() {
         let entries = registry();
         assert!(entries.len() >= 5);
@@ -453,10 +453,17 @@ mod tests {
     #[test]
     fn bundled_registry_lists_only_models_that_run_here() {
         let entries = registry();
-        let windows_only = entries
+        assert!(entries.iter().all(|entry| entry.platforms.is_empty()
+            || entry
+                .platforms
+                .iter()
+                .any(|name| name == current_platform())));
+        assert!(entries.iter().all(|entry| entry.platforms.len() != 1
+            || entry.platforms[0] != "windows"
+            || current_platform() == "windows"));
+        assert!(!entries
             .iter()
-            .any(|entry| entry.platforms == vec!["windows".to_string()]);
-        assert_eq!(windows_only, current_platform() == "windows");
+            .any(|entry| entry.platforms == vec!["windows".to_string()]));
         assert!(entries.iter().any(|entry| entry.id == default_model()));
     }
 
