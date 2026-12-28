@@ -4,6 +4,7 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .flag("-std=c++11")
+        .static_crt(false)
         .file("src/esaxx.cpp")
         .include("src")
         .compile("esaxx");
@@ -15,6 +16,7 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .flag("-std=c++11")
+        .static_crt(false)
         .flag("-stdlib=libc++")
         .file("src/esaxx.cpp")
         .include("src")
